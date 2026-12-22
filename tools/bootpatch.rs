@@ -108,9 +108,33 @@ fn cpio_replace(data: &[u8], new_init: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
+// Formato del ramdisk por magic, dentro del binario: en TWRP viejo
+// `head -c 2 | od -An -tx1` devolvia vacio y el instalador abortaba
+// con "ramdisk no es gzip ()" aunque el ramdisk era gzip valido.
+fn ramdisk_format(b: &[u8]) -> String {
+    if b.len() >= 2 && b[0] == 0x1f && b[1] == 0x8b { return "gzip".into(); }
+    if b.len() >= 6 && &b[0..6] == b"\xfd7zXZ\x00" { return "xz".into(); }
+    if b.len() >= 6 && (&b[0..6] == b"070701" || &b[0..6] == b"070702") { return "cpio".into(); }
+    if b.len() >= 3 && &b[0..3] == b"BZh" { return "bzip2".into(); }
+    if b.len() >= 4 && &b[0..4] == b"\x04\x22\x4d\x18" { return "lz4".into(); }
+    // LZMA-alone: props 0x5d + dict_size + tamano (a menudo 0xff..)
+    if b.len() >= 13 && b[0] == 0x5d && b[5..13].iter().all(|&x| x == 0xff) {
+        return "lzma".into();
+    }
+    let hex: Vec<String> = b.iter().take(6).map(|x| format!("{x:02x}")).collect();
+    format!("desconocido:{}", hex.join(""))
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
-    if a.len() < 3 { eprintln!("uso: bootpatch extract|pack|info ..."); exit(2); }
+    if a.len() < 3 { eprintln!("uso: bootpatch extract|pack|info|cpio-replace|ramdisk-format ..."); exit(2); }
+
+    if a[1] == "ramdisk-format" {
+        if a.len() < 3 { exit(2); }
+        let rd = fs::read(&a[2]).unwrap_or_else(|e| { eprintln!("ERROR ramdisk: {e}"); exit(2); });
+        println!("{}", ramdisk_format(&rd));
+        return;
+    }
     if a[1] == "cpio-replace" {
         // bootpatch cpio-replace <ramdisk.cpio> <init> <salida.cpio>
         if a.len() < 5 { exit(2); }

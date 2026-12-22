@@ -53,3 +53,8 @@ device-tree, y si no identifica el modelo aborta sin tocar boot
 mostrando qué encontró. Instalador simulado entero con boot.img
 falso, incluido el caso getprop vacío; También corregido: el relleno de ceros de la partición boot ya no se copia como trailer (haría el boot nuevo mayor que la partición). Hardware real sin probar.
 Pasos en `docs/`.
+
+v0.5: arreglo "ramdisk no es gzip ()" — el formato del ramdisk lo
+detecta `bootpatch` por magic (gzip/xz/lzma/bzip2/lz4/cpio), sin
+depender de `od`, que en TWRP 2.6.3.0 devuelve vacío. Zip
+`asteroid-s3mini-twrp-v0.5.zip`, simulado con `od` roto y 5 formatos.

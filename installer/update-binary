@@ -6,7 +6,7 @@ FD=$2
 ZIP=$3
 ui() { echo "ui_print $1" >&$FD; echo "ui_print" >&$FD; }
 fail() { ui "ERROR: $1"; ui "Boot NO tocado."; exit 1; }
-ui "Asteroid-Rust v0.4 para Galaxy S3 mini (GT-I8190)"
+ui "Asteroid-Rust v0.5 para Galaxy S3 mini (GT-I8190)"
 # Deteccion de modelo: en TWRP viejo getprop puede devolver vacio
 # (visto en S3 mini TWRP 2.6.3.0), asi que se cruzan varias fuentes.
 # ASTEROID_PROP_ROOT solo se usa en simulacion en PC.
@@ -72,9 +72,20 @@ ui "Backup boot en $SD/asteroid-backup/"
 # Cpio en sitio: sustituir SOLO /init conservando nodos /dev, enlaces
 # y permisos del ramdisk stock. Extraer/reempaquetar con busybox cpio
 # perdia /dev/console y PID 1 moria -> bucle de reinicio.
-MAGIC=$(head -c 2 /tmp/asteroid/ramdisk.gz | od -An -tx1 | tr -d ' \n')
-[ "$MAGIC" = "1f8b" ] || fail "ramdisk no es gzip ($MAGIC), no toco nada"
-gzip -dc /tmp/asteroid/ramdisk.gz > /tmp/asteroid/ramdisk.cpio || fail "ramdisk no es cpio.gz"
+# Formato detectado por bootpatch (magic en el binario). Nada de od:
+# en TWRP viejo devolvia vacio y abortaba con "ramdisk no es gzip ()".
+FORMAT=$(/tmp/asteroid/asteroid/bootpatch ramdisk-format /tmp/asteroid/ramdisk.gz) || fail "no puedo leer el ramdisk, no toco nada"
+ui "Ramdisk: $FORMAT"
+case "$FORMAT" in
+  gzip)  gzip -dc /tmp/asteroid/ramdisk.gz > /tmp/asteroid/ramdisk.cpio ;;
+  xz)    { xz -dc /tmp/asteroid/ramdisk.gz 2>/dev/null || busybox xz -dc /tmp/asteroid/ramdisk.gz; } > /tmp/asteroid/ramdisk.cpio ;;
+  lzma)  { lzma -dc /tmp/asteroid/ramdisk.gz 2>/dev/null || unlzma -c /tmp/asteroid/ramdisk.gz 2>/dev/null || xz --format=lzma -dc /tmp/asteroid/ramdisk.gz; } > /tmp/asteroid/ramdisk.cpio ;;
+  bzip2) { bzip2 -dc /tmp/asteroid/ramdisk.gz 2>/dev/null || bunzip2 -c /tmp/asteroid/ramdisk.gz; } > /tmp/asteroid/ramdisk.cpio ;;
+  lz4)   lz4 -dc /tmp/asteroid/ramdisk.gz > /tmp/asteroid/ramdisk.cpio ;;
+  cpio)  cp /tmp/asteroid/ramdisk.gz /tmp/asteroid/ramdisk.cpio ;;
+  *) fail "ramdisk formato $FORMAT no soportado, no toco nada" ;;
+esac
+[ -s /tmp/asteroid/ramdisk.cpio ] || fail "no pude descomprimir ramdisk $FORMAT, no toco nada"
 /tmp/asteroid/asteroid/bootpatch cpio-replace /tmp/asteroid/ramdisk.cpio /tmp/asteroid/asteroid/init /tmp/asteroid/ramdisk-new.cpio || fail "ramdisk sin /init o cpio raro, no toco nada"
 gzip -9 -c /tmp/asteroid/ramdisk-new.cpio > /tmp/asteroid/ramdisk-new.gz || fail "reempaquetar ramdisk"
 /tmp/asteroid/asteroid/bootpatch pack /tmp/asteroid/boot-orig.img /tmp/asteroid/ramdisk-new.gz /tmp/asteroid/boot-new.img || fail "reempaquetar boot"
