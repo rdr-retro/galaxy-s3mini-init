@@ -1,0 +1,16 @@
+[package]
+name = "galaxy-s3mini-init"
+version = "0.1.0"
+edition = "2021"
+description = "Asteroid-Rust como PID 1 en Galaxy S3 mini (GT-I8190): fbdev + evdev sobre kernel stock"
+license = "Apache-2.0"
+
+[[bin]]
+name = "asteroid-init"
+path = "src/main.rs"
+
+# Al integrarlo en el workspace de Asteroid-Rust:
+# asteroid-apk = { path = "../apk", default-features = false }
+# asteroid-vm  = { path = "../vm", default-features = false }
+[dependencies]
+libc = "0.2"

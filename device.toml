@@ -1,0 +1,18 @@
+# Asteroid-Rust init — Galaxy S3 mini (GT-I8190)
+name = "Galaxy S3 mini"
+model = "GT-I8190"
+codename = "golden"
+twrp = "2.6.3.0"
+soc = "ST-Ericsson NovaThor U8420, Cortex-A9 dual 1.0 GHz, Mali-400"
+ram = "1 GB"
+storage = "8/16 GB"
+screen_width = 480
+screen_height = 800
+density = "1.5 (hdpi, 233 ppi)"
+stock_android = "4.1.2 de fábrica"
+stock_kernel = "3.0 (stock Samsung)"
+arch = "armv7 (32 bits)"
+rust_target = "armv7-unknown-linux-musleabihf"
+system_dir = "/cache/asteroid"
+# Sin vbmeta, sin super, sin A/B: boot clásico, ramdisk stock
+# sustituyendo solo /init, como en el M11 pero sin AVB.
