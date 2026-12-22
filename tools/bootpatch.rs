@@ -59,9 +59,70 @@ fn sha1(data: &[u8]) -> [u8; 20] {
     out
 }
 
+
+// Reemplaza SOLO la entrada `init` de un cpio newc en sitio: el resto
+// de entradas (nodos /dev, enlaces, permisos) queda byte a byte igual.
+// Extraer y reempaquetar con busybox cpio perdia nodos y permisos.
+fn hex8(b: &[u8]) -> Option<usize> {
+    std::str::from_utf8(b).ok().and_then(|t| usize::from_str_radix(t.trim(), 16).ok())
+}
+fn cpio_replace(data: &[u8], new_init: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(data.len() + new_init.len());
+    let mut off = 0usize;
+    let mut replaced = false;
+    loop {
+        if off + 110 > data.len() || &data[off..off+6] != b"070701" { return None; }
+        let namesize = hex8(&data[off+94..off+102])?;
+        let filesize = hex8(&data[off+54..off+62])?;
+        let name_start = off + 110;
+        let name_end = name_start.checked_add(namesize)?;
+        if name_end > data.len() { return None; }
+        let name = &data[name_start..name_end.saturating_sub(1)];
+        let data_start = (name_end + 3) & !3;
+        let data_end = data_start.checked_add(filesize)?;
+        if data_end > data.len() { return None; }
+        let next = (data_end + 3) & !3;
+        if name == b"TRAILER!!!" {
+            if !replaced { return None; }
+            out.extend_from_slice(&data[off..next.min(data.len())]);
+            // Relleno final a bloque de 512 como el original si lo habia.
+            let total = data.len();
+            if out.len() < total { out.resize(total, 0); }
+            return Some(out);
+        }
+        if (name == b"init" || name == b"./init") && !replaced {
+            let mut hdr = data[off..off+110].to_vec();
+            hdr[54..62].copy_from_slice(format!("{:08X}", new_init.len()).as_bytes());
+            // modo regular 0755 conservando el resto de campos
+            hdr[14..22].copy_from_slice(b"000081ED");
+            out.extend_from_slice(&hdr);
+            out.extend_from_slice(&data[name_start..name_end]);
+            while out.len() % 4 != 0 { out.push(0); }
+            out.extend_from_slice(new_init);
+            while out.len() % 4 != 0 { out.push(0); }
+            replaced = true;
+        } else {
+            out.extend_from_slice(&data[off..next.min(data.len())]);
+        }
+        off = next;
+    }
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     if a.len() < 3 { eprintln!("uso: bootpatch extract|pack|info ..."); exit(2); }
+    if a[1] == "cpio-replace" {
+        // bootpatch cpio-replace <ramdisk.cpio> <init> <salida.cpio>
+        if a.len() < 5 { exit(2); }
+        let rd = fs::read(&a[2]).unwrap_or_else(|e| { eprintln!("ERROR ramdisk: {e}"); exit(2); });
+        let init = fs::read(&a[3]).unwrap_or_else(|e| { eprintln!("ERROR init: {e}"); exit(2); });
+        match cpio_replace(&rd, &init) {
+            Some(out) => { fs::write(&a[4], &out).unwrap();
+                println!("cpio: init reemplazado en sitio, {} -> {} bytes", rd.len(), out.len()); }
+            None => { eprintln!("ERROR: cpio newc no reconocido o sin /init"); exit(2); }
+        }
+        return;
+    }
     let boot = fs::read(&a[2]).unwrap_or_else(|e| { eprintln!("ERROR leyendo boot: {e}"); exit(2); });
     let hd = parse(&boot);
     let (koff, roff, soff, end) = offsets(&hd);

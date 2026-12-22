@@ -13,12 +13,16 @@ pub const CODENAME: &str = "golden";
 pub const TWRP: &str = "2.6.3.0";
 pub const SCREEN_W: u32 = 480;
 pub const SCREEN_H: u32 = 800;
-pub const VERSION: &str = "v0.3 primer frame";
+pub const VERSION: &str = "v0.4 primer frame";
 
 extern "C" {
     fn mount(src: *const std::os::raw::c_char, tgt: *const std::os::raw::c_char, fs: *const std::os::raw::c_char, flags: u64, data: *const std::os::raw::c_char) -> i32;
     fn mknod(path: *const std::os::raw::c_char, mode: u32, dev: u64) -> i32;
     fn sync();
+    fn open(path: *const std::os::raw::c_char, flags: i32, ...) -> i32;
+    fn dup2(oldfd: i32, newfd: i32) -> i32;
+    fn close(fd: i32) -> i32;
+    fn signal(signum: i32, handler: usize) -> usize;
 }
 fn c(s: &str) -> CString { CString::new(s).unwrap() }
 fn do_mount(src: &str, tgt: &str, fstype: &str) {
@@ -28,6 +32,54 @@ fn do_mount(src: &str, tgt: &str, fstype: &str) {
 fn node(path: &str, major: u64, minor: u64) {
     if let Some(p) = std::path::Path::new(path).parent() { let _ = fs::create_dir_all(p); }
     unsafe { mknod(c(path).as_ptr(), 0o20666, (major << 8) | minor); }
+}
+
+fn reopen_fds() {
+    // PID 1 nunca debe morir por un fd roto: eprintln! con stderr
+    // cerrado entra en panico. Reabrir 0/1/2 a consola o /dev/null.
+    unsafe {
+        signal(13, 1); // SIGPIPE = SIG_IGN
+        for path in ["/dev/console", "/dev/null"] {
+            let fd = open(c(path).as_ptr(), 0o2); // O_RDWR
+            if fd >= 0 {
+                dup2(fd, 0); dup2(fd, 1); dup2(fd, 2);
+                if fd > 2 { close(fd); }
+                return;
+            }
+        }
+    }
+}
+fn stage(msg: &str) {
+    // Log por etapas: rootfs primero, SD/cache cuando esten montados.
+    for dir in ["/external_sd", "/cache", ""] {
+        let path = format!("{dir}/asteroid-stage.log");
+        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&path) {
+            let _ = writeln!(f, "{msg}");
+            let _ = f.sync_all();
+        }
+    }
+    unsafe { sync(); }
+}
+struct Watchdog(Option<File>);
+impl Watchdog {
+    fn open() -> Watchdog {
+        node("/dev/watchdog", 10, 130);
+        node("/dev/watchdog0", 10, 130);
+        for p in ["/dev/watchdog", "/dev/watchdog0"] {
+            if let Ok(f) = OpenOptions::new().write(true).custom_flags(0o4000).open(p) {
+                stage("watchdog abierto");
+                return Watchdog(Some(f));
+            }
+        }
+        stage("watchdog ausente");
+        Watchdog(None)
+    }
+    fn feed(&mut self) {
+        if let Some(f) = self.0.as_mut() {
+            // Cualquier byte salvo 'V' alimenta el watchdog.
+            if f.write_all(b"\0").is_err() { self.0 = None; }
+        }
+    }
 }
 fn read(p: &str) -> String { fs::read_to_string(p).unwrap_or_default().trim().to_string() }
 
@@ -129,10 +181,15 @@ impl Fb {
     fn open() -> Option<Fb> {
         let vs = read("/sys/class/graphics/fb0/virtual_size");
         let mut it = vs.split(',').filter_map(|x| x.trim().parse::<u32>().ok());
-        let w = it.next().unwrap_or(SCREEN_W);
-        let h = it.next().unwrap_or(SCREEN_H);
-        let bpp: u32 = read("/sys/class/graphics/fb0/bits_per_pixel").parse().unwrap_or(32);
-        let stride: u32 = read("/sys/class/graphics/fb0/stride").parse().unwrap_or(w * bpp / 8);
+        // virtual_size puede traer doble alto (double buffer): recortar
+        // a la pantalla real y a un maximo seguro de memoria.
+        let w = it.next().unwrap_or(SCREEN_W).clamp(1, SCREEN_W);
+        let h = it.next().unwrap_or(SCREEN_H).clamp(1, SCREEN_H);
+        let bpp: u32 = read("/sys/class/graphics/fb0/bits_per_pixel").parse().unwrap_or(32).clamp(16, 32);
+        let min_stride = w * bpp / 8;
+        let stride: u32 = read("/sys/class/graphics/fb0/stride").parse().unwrap_or(min_stride)
+            .clamp(min_stride, min_stride * 2);
+        if (stride as u64) * (h as u64) > 32 * 1024 * 1024 { return None; }
         let f = OpenOptions::new().read(true).write(true)
             .open("/dev/graphics/fb0").or_else(|_| OpenOptions::new().read(true).write(true).open("/dev/fb0")).ok()?;
         Some(Fb { f, w, h, stride, bpp })
@@ -200,10 +257,16 @@ fn battery() -> String {
     "?".into()
 }
 
-fn main() {
+fn run() {
+    reopen_fds();
+    stage("etapa 1: init vivo");
     do_mount("proc", "/proc", "proc");
+    stage("etapa 2: proc");
     do_mount("sysfs", "/sys", "sysfs");
     do_mount("devtmpfs", "/dev", "devtmpfs");
+    node("/dev/console", 5, 1); node("/dev/tty", 5, 0);
+    reopen_fds();
+    stage("etapa 3: sys/dev");
     node("/dev/null", 1, 3); node("/dev/zero", 1, 5);
     node("/dev/graphics/fb0", 29, 0); node("/dev/fb0", 29, 0);
     for i in 0..16 { node(&format!("/dev/input/event{i}"), 13, 64 + i); }
@@ -211,13 +274,15 @@ fn main() {
     for i in 1..32 { node(&format!("/dev/block/mmcblk0p{i}"), 179, i); }
     node("/dev/block/mmcblk1", 179, 32);
     for i in 1..8 { node(&format!("/dev/block/mmcblk1p{i}"), 179, 32 + i); }
+    let mut wd = Watchdog::open(); wd.feed();
     mount_storage();
+    stage("etapa 4: storage montado");
     let inv = log_inventory();
     for dir in ["/external_sd", "/cache"] {
         let _ = fs::write(format!("{dir}/asteroid-init.log"), &inv);
     }
     unsafe { sync(); }
-    eprintln!("asteroid-init {MODEL} {VERSION}");
+    stage("etapa 5: inventario escrito");
     let mut fb = Fb::open();
     // táctil: primer event que responda, lectura no bloqueante
     let mut touch: Option<File> = None;
@@ -225,6 +290,7 @@ fn main() {
         if let Ok(f) = OpenOptions::new().read(true).custom_flags(0o4000 /*O_NONBLOCK*/)
             .open(format!("/dev/input/event{i}")) { touch = Some(f); break; }
     }
+    stage("etapa 6: fb/tactil, bucle principal");
     let (mut cx, mut cy) = (SCREEN_W/2, SCREEN_H/2);
     let mut tick = 0u32;
     loop {
@@ -242,10 +308,29 @@ fn main() {
             }
         }
         if tick % 20 == 0 {
-            if let Some(f) = fb.as_mut() { f.draw(&battery(), cx, cy); }
-            else { fb = Fb::open(); }
+            wd.feed();
+            if fb.is_some() {
+                let bat = battery();
+                let drawn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    if let Some(f) = fb.as_mut() { f.draw(&bat, cx, cy); }
+                }));
+                if drawn.is_err() { stage("draw panico, fb desactivado"); fb = None; }
+            } else { fb = Fb::open(); }
         }
         tick = tick.wrapping_add(1);
         std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn main() {
+    // PID 1 inmortal: si run() entra en panico o vuelve, se reintenta
+    // alimentando el watchdog; salir = kernel panic = bucle de reinicio.
+    std::panic::set_hook(Box::new(|_| {}));
+    reopen_fds();
+    loop {
+        let r = std::panic::catch_unwind(run);
+        if r.is_err() { stage("run panico, reintentando"); }
+        let mut wd = Watchdog::open();
+        for _ in 0..5 { wd.feed(); std::thread::sleep(Duration::from_secs(1)); }
     }
 }

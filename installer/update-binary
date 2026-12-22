@@ -6,7 +6,7 @@ FD=$2
 ZIP=$3
 ui() { echo "ui_print $1" >&$FD; echo "ui_print" >&$FD; }
 fail() { ui "ERROR: $1"; ui "Boot NO tocado."; exit 1; }
-ui "Asteroid-Rust v0.3 para Galaxy S3 mini (GT-I8190)"
+ui "Asteroid-Rust v0.4 para Galaxy S3 mini (GT-I8190)"
 # Deteccion de modelo: en TWRP viejo getprop puede devolver vacio
 # (visto en S3 mini TWRP 2.6.3.0), asi que se cruzan varias fuentes.
 # ASTEROID_PROP_ROOT solo se usa en simulacion en PC.
@@ -69,17 +69,18 @@ cp /tmp/asteroid/boot-orig.img "$SD/asteroid-backup/boot-orig-golden.img" 2>/dev
 ui "Backup boot en $SD/asteroid-backup/"
 /tmp/asteroid/asteroid/bootpatch info /tmp/asteroid/boot-orig.img || fail "boot.img no reconocido"
 /tmp/asteroid/asteroid/bootpatch extract /tmp/asteroid/boot-orig.img /tmp/asteroid/ramdisk.gz || fail "extraer ramdisk"
-mkdir -p /tmp/asteroid/rd && cd /tmp/asteroid/rd || fail "cd ramdisk"
-gzip -dc /tmp/asteroid/ramdisk.gz | cpio -idm 2>/dev/null || fail "ramdisk no es cpio.gz"
-[ -e init ] || fail "ramdisk sin /init, no toco nada"
-cp /tmp/asteroid/asteroid/init init || fail "copiar init"
-chmod 755 init
-find . | cpio -o -H newc 2>/dev/null | gzip -9 > /tmp/asteroid/ramdisk-new.gz || fail "reempaquetar ramdisk"
-cd /tmp/asteroid
-./asteroid/bootpatch pack boot-orig.img ramdisk-new.gz boot-new.img || fail "reempaquetar boot"
-./asteroid/bootpatch info boot-new.img || fail "boot nuevo invalido"
-NEWSIZE=$(stat -c %s boot-new.img 2>/dev/null || wc -c < boot-new.img)
-OLDSIZE=$(stat -c %s boot-orig.img 2>/dev/null || wc -c < boot-orig.img)
+# Cpio en sitio: sustituir SOLO /init conservando nodos /dev, enlaces
+# y permisos del ramdisk stock. Extraer/reempaquetar con busybox cpio
+# perdia /dev/console y PID 1 moria -> bucle de reinicio.
+MAGIC=$(head -c 2 /tmp/asteroid/ramdisk.gz | od -An -tx1 | tr -d ' \n')
+[ "$MAGIC" = "1f8b" ] || fail "ramdisk no es gzip ($MAGIC), no toco nada"
+gzip -dc /tmp/asteroid/ramdisk.gz > /tmp/asteroid/ramdisk.cpio || fail "ramdisk no es cpio.gz"
+/tmp/asteroid/asteroid/bootpatch cpio-replace /tmp/asteroid/ramdisk.cpio /tmp/asteroid/asteroid/init /tmp/asteroid/ramdisk-new.cpio || fail "ramdisk sin /init o cpio raro, no toco nada"
+gzip -9 -c /tmp/asteroid/ramdisk-new.cpio > /tmp/asteroid/ramdisk-new.gz || fail "reempaquetar ramdisk"
+/tmp/asteroid/asteroid/bootpatch pack /tmp/asteroid/boot-orig.img /tmp/asteroid/ramdisk-new.gz /tmp/asteroid/boot-new.img || fail "reempaquetar boot"
+/tmp/asteroid/asteroid/bootpatch info /tmp/asteroid/boot-new.img || fail "boot nuevo invalido"
+NEWSIZE=$(stat -c %s /tmp/asteroid/boot-new.img 2>/dev/null || wc -c < /tmp/asteroid/boot-new.img)
+OLDSIZE=$(stat -c %s /tmp/asteroid/boot-orig.img 2>/dev/null || wc -c < /tmp/asteroid/boot-orig.img)
 [ "$NEWSIZE" -le "$OLDSIZE" ] || fail "boot nuevo $NEWSIZE > particion $OLDSIZE"
 ui "Escribiendo boot ($NEWSIZE bytes)..."
 dd if=/tmp/asteroid/boot-new.img of="$BOOT" bs=4096 2>/dev/null || fail "escribir boot"
