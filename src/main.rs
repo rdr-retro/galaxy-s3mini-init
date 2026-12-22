@@ -13,7 +13,7 @@ pub const CODENAME: &str = "golden";
 pub const TWRP: &str = "2.6.3.0";
 pub const SCREEN_W: u32 = 480;
 pub const SCREEN_H: u32 = 800;
-pub const VERSION: &str = "v0.2 primer frame";
+pub const VERSION: &str = "v0.3 primer frame";
 
 extern "C" {
     fn mount(src: *const std::os::raw::c_char, tgt: *const std::os::raw::c_char, fs: *const std::os::raw::c_char, flags: u64, data: *const std::os::raw::c_char) -> i32;

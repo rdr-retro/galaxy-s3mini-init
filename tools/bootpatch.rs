@@ -98,7 +98,12 @@ fn main() {
             push(&mut out, kernel);
             push(&mut out, &ram);
             push(&mut out, second);
-            out.extend_from_slice(&boot[end..]); // trailer Samsung/dt intacto
+            // Trailer Samsung/dt intacto, pero sin el relleno de ceros
+            // de la particion: el instalador lee la particion entera y
+            // ese relleno haria el boot nuevo mayor que la particion.
+            let mut trailer = &boot[end..];
+            while trailer.last() == Some(&0) { trailer = &trailer[..trailer.len() - 1]; }
+            out.extend_from_slice(trailer);
             fs::write(&a[4], &out).unwrap();
             println!("nuevo boot {} bytes (ramdisk {})", out.len(), ram.len());
         }

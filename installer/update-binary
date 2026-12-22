@@ -6,13 +6,47 @@ FD=$2
 ZIP=$3
 ui() { echo "ui_print $1" >&$FD; echo "ui_print" >&$FD; }
 fail() { ui "ERROR: $1"; ui "Boot NO tocado."; exit 1; }
-ui "Asteroid-Rust v0.2 para Galaxy S3 mini (GT-I8190)"
-MODEL=$(getprop ro.product.model)
-DEVICE=$(getprop ro.product.device)
-ui "Dispositivo: $MODEL $DEVICE"
-case "$MODEL $DEVICE" in
-  *GT-I8190*|*golden*) ;;
-  *) fail "modelo no coincide, esperado GT-I8190/golden" ;;
+ui "Asteroid-Rust v0.3 para Galaxy S3 mini (GT-I8190)"
+# Deteccion de modelo: en TWRP viejo getprop puede devolver vacio
+# (visto en S3 mini TWRP 2.6.3.0), asi que se cruzan varias fuentes.
+# ASTEROID_PROP_ROOT solo se usa en simulacion en PC.
+PROP_ROOT=${ASTEROID_PROP_ROOT:-}
+IDENT=""
+ui_long() { _s="$1"; [ -n "$_s" ] || _s="(vacio)"; while [ -n "$_s" ]; do ui "$(printf '%.44s' "$_s")"; _s=$(printf '%s' "$_s" | cut -c45-); done; }
+for GP in getprop "$PROP_ROOT/sbin/getprop" "$PROP_ROOT/system/bin/getprop" "$PROP_ROOT/system/xbin/getprop"; do
+  case "$GP" in
+    getprop) command -v getprop >/dev/null 2>&1 || continue ;;
+    *) [ -x "$GP" ] || continue ;;
+  esac
+  for KEY in ro.product.model ro.product.device ro.product.name \
+             ro.product.board ro.build.product ro.hardware \
+             ro.bootloader ro.boot.bootloader ro.boot.hardware; do
+    VAL=$("$GP" "$KEY" 2>/dev/null)
+    [ -n "$VAL" ] && IDENT="$IDENT $VAL"
+  done
+done
+for F in "$PROP_ROOT/default.prop" "$PROP_ROOT/prop.default" \
+         "$PROP_ROOT/system/build.prop" "$PROP_ROOT/vendor/build.prop" \
+         "$PROP_ROOT/etc/build.prop"; do
+  [ -f "$F" ] || continue
+  VAL=$(grep -E '^(ro\.product\.(model|device|name|board)|ro\.build\.product|ro\.hardware|ro\.bootloader|ro\.boot\.bootloader)=' "$F" 2>/dev/null)
+  [ -n "$VAL" ] && IDENT="$IDENT $VAL"
+done
+[ -f "$PROP_ROOT/proc/cmdline" ] && IDENT="$IDENT $(cat "$PROP_ROOT/proc/cmdline" 2>/dev/null)"
+[ -f "$PROP_ROOT/proc/cpuinfo" ] && IDENT="$IDENT $(grep -iE '^(Hardware|model name|Processor)' "$PROP_ROOT/proc/cpuinfo" 2>/dev/null)"
+for F in "$PROP_ROOT/sys/firmware/devicetree/base/model" \
+         "$PROP_ROOT/proc/device-tree/model" \
+         "$PROP_ROOT/sys/devices/soc0/machine"; do
+  [ -f "$F" ] && IDENT="$IDENT $(tr '\000' ' ' < "$F" 2>/dev/null)"
+done
+IDENT=$(printf '%s' "$IDENT" | tr '\n' ' ')
+ui "Dispositivo:"
+ui_long "$IDENT"
+case "$IDENT" in
+  *GT-I8190*|*I8190*|*golden*|*GOLDEN*|*Golden*) ;;
+  *) ui "Fuentes: getprop, default.prop,"
+     ui "build.prop, cmdline, cpuinfo, dt"
+     fail "modelo no coincide, esperado GT-I8190/golden" ;;
 esac
 rm -rf /tmp/asteroid; mkdir -p /tmp/asteroid || fail "sin /tmp"
 unzip -o "$ZIP" -d /tmp/asteroid >/dev/null 2>&1 || fail "no puedo descomprimir el zip"

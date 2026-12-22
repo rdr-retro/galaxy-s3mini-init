@@ -43,9 +43,13 @@ RUSTFLAGS="-C linker=rust-lld" cargo build --release --target armv7-unknown-linu
 
 ## Estado
 
-v0.2 primer frame: init real (monta proc/sys/dev, inventario en
-SD/cache, dibuja ASTEROID en fb0, cursor táctil evdev) y zip
-TWRP flasheable `asteroid-s3mini-twrp-v0.2.zip` con instalador que sustituye solo
-/init en el ramdisk, backup del boot en SD y verificación.
-Simulado entero con boot.img falso; hardware real sin probar.
+v0.3 primer frame: igual que v0.2 (init real, dibuja ASTEROID en
+fb0, cursor táctil, inventario en SD/cache) y zip TWRP flasheable
+`asteroid-s3mini-twrp-v0.3.zip`. Arreglo v0.3: la detección de modelo ya no depende
+solo de `getprop` (en TWRP 2.6.3.0 devolvió vacío y la v0.2 abortó
+sin tocar el boot); ahora cruza getprop en varias rutas,
+`default.prop`/`build.prop`, `/proc/cmdline`, cpuinfo y
+device-tree, y si no identifica el modelo aborta sin tocar boot
+mostrando qué encontró. Instalador simulado entero con boot.img
+falso, incluido el caso getprop vacío; También corregido: el relleno de ceros de la partición boot ya no se copia como trailer (haría el boot nuevo mayor que la partición). Hardware real sin probar.
 Pasos en `docs/`.
