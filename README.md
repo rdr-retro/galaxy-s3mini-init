@@ -58,3 +58,11 @@ v0.5: arreglo "ramdisk no es gzip ()" — el formato del ramdisk lo
 detecta `bootpatch` por magic (gzip/xz/lzma/bzip2/lz4/cpio), sin
 depender de `od`, que en TWRP 2.6.3.0 devuelve vacío. Zip
 `asteroid-s3mini-twrp-v0.5.zip`, simulado con `od` roto y 5 formatos.
+
+v0.6: arreglo del bootloop (instalaba pero reiniciaba en bucle).
+Bug ABI armv7 en `mount` (`flags: u64` copiado del init aarch64
+del M11; en armv7 c_ulong es u32 y el argumento de 64 bits
+desplazaba flags/data), watchdog en hilo propio cada 500 ms,
+sin devtmpfs sobre /dev, SELinux a permisivo, montajes con
+timeout, etapa dibujada en pantalla. Zip
+`asteroid-s3mini-twrp-v0.6.zip`, instalador simulado 7/7.
