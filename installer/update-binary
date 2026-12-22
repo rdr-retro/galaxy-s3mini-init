@@ -1,0 +1,57 @@
+#!/sbin/sh
+# Asteroid-Rust instalador TWRP Galaxy S3 mini (GT-I8190)
+# Sustituye solo /init en el ramdisk del boot stock. Si algo falla
+# antes de escribir, aborta sin tocar el boot. Backup en SD.
+FD=$2
+ZIP=$3
+ui() { echo "ui_print $1" >&$FD; echo "ui_print" >&$FD; }
+fail() { ui "ERROR: $1"; ui "Boot NO tocado."; exit 1; }
+ui "Asteroid-Rust v0.2 para Galaxy S3 mini (GT-I8190)"
+MODEL=$(getprop ro.product.model)
+DEVICE=$(getprop ro.product.device)
+ui "Dispositivo: $MODEL $DEVICE"
+case "$MODEL $DEVICE" in
+  *GT-I8190*|*golden*) ;;
+  *) fail "modelo no coincide, esperado GT-I8190/golden" ;;
+esac
+rm -rf /tmp/asteroid; mkdir -p /tmp/asteroid || fail "sin /tmp"
+unzip -o "$ZIP" -d /tmp/asteroid >/dev/null 2>&1 || fail "no puedo descomprimir el zip"
+[ -f /tmp/asteroid/asteroid/init ] || fail "falta asteroid/init en el zip"
+[ -f /tmp/asteroid/asteroid/bootpatch ] || fail "falta asteroid/bootpatch en el zip"
+chmod 755 /tmp/asteroid/asteroid/init /tmp/asteroid/asteroid/bootpatch
+BOOT=""
+for p in /dev/block/platform/*/by-name/boot /dev/block/by-name/boot \
+         /dev/block/platform/*/by-name/KERNEL /dev/block/by-name/KERNEL; do
+  [ -e "$p" ] && BOOT="$p" && break
+done
+[ -n "$ASTEROID_BOOT_DEV" ] && BOOT="$ASTEROID_BOOT_DEV"
+[ -z "$BOOT" ] && [ -e /dev/block/mmcblk0p20 ] && BOOT=/dev/block/mmcblk0p20
+[ -n "$BOOT" ] || fail "no encuentro particion boot"
+ui "Boot: $BOOT"
+SD=${ASTEROID_SD:-/external_sd}; [ -d "$SD" ] || SD=/sdcard
+mkdir -p "$SD/asteroid-backup" 2>/dev/null
+dd if="$BOOT" of=/tmp/asteroid/boot-orig.img bs=4096 2>/dev/null || fail "no puedo leer boot"
+cp /tmp/asteroid/boot-orig.img "$SD/asteroid-backup/boot-orig-golden.img" 2>/dev/null
+ui "Backup boot en $SD/asteroid-backup/"
+/tmp/asteroid/asteroid/bootpatch info /tmp/asteroid/boot-orig.img || fail "boot.img no reconocido"
+/tmp/asteroid/asteroid/bootpatch extract /tmp/asteroid/boot-orig.img /tmp/asteroid/ramdisk.gz || fail "extraer ramdisk"
+mkdir -p /tmp/asteroid/rd && cd /tmp/asteroid/rd || fail "cd ramdisk"
+gzip -dc /tmp/asteroid/ramdisk.gz | cpio -idm 2>/dev/null || fail "ramdisk no es cpio.gz"
+[ -e init ] || fail "ramdisk sin /init, no toco nada"
+cp /tmp/asteroid/asteroid/init init || fail "copiar init"
+chmod 755 init
+find . | cpio -o -H newc 2>/dev/null | gzip -9 > /tmp/asteroid/ramdisk-new.gz || fail "reempaquetar ramdisk"
+cd /tmp/asteroid
+./asteroid/bootpatch pack boot-orig.img ramdisk-new.gz boot-new.img || fail "reempaquetar boot"
+./asteroid/bootpatch info boot-new.img || fail "boot nuevo invalido"
+NEWSIZE=$(stat -c %s boot-new.img 2>/dev/null || wc -c < boot-new.img)
+OLDSIZE=$(stat -c %s boot-orig.img 2>/dev/null || wc -c < boot-orig.img)
+[ "$NEWSIZE" -le "$OLDSIZE" ] || fail "boot nuevo $NEWSIZE > particion $OLDSIZE"
+ui "Escribiendo boot ($NEWSIZE bytes)..."
+dd if=/tmp/asteroid/boot-new.img of="$BOOT" bs=4096 2>/dev/null || fail "escribir boot"
+sync
+dd if="$BOOT" of=/tmp/asteroid/boot-check.img bs=4096 count=$(( (NEWSIZE + 4095) / 4096 )) 2>/dev/null
+head -c "$NEWSIZE" /tmp/asteroid/boot-check.img > /tmp/asteroid/boot-check2.img; cmp /tmp/asteroid/boot-new.img /tmp/asteroid/boot-check2.img || fail "verificacion boot fallo, restaura backup"
+ui "Asteroid-Rust instalado. Reinicia sin wipe cache."
+ui "Log en SD: asteroid-init.log. Volver: restaurar boot backup en TWRP."
+exit 0

@@ -34,7 +34,7 @@ rustup target add armv7-unknown-linux-musleabihf
 RUSTFLAGS="-C linker=rust-lld" cargo build --release --target armv7-unknown-linux-musleabihf
 ```
 
-## Instalar (cuando haya zip)
+## Instalar
 
 1. Backup completo en TWRP 2.6.3.0 y copia del boot original en SD.
 2. TWRP → Install → zip Asteroid de este modelo. Sin wipe cache:
@@ -43,6 +43,9 @@ RUSTFLAGS="-C linker=rust-lld" cargo build --release --target armv7-unknown-linu
 
 ## Estado
 
-v0.1 esqueleto: specs, constantes y estructura. Siguiente hito:
-inventario en hardware (particiones, fb0, evdev, batería) y
-primer frame. No flashear nada aún: no hay zip de instalación.
+v0.2 primer frame: init real (monta proc/sys/dev, inventario en
+SD/cache, dibuja ASTEROID en fb0, cursor táctil evdev) y zip
+TWRP flasheable `asteroid-s3mini-twrp-v0.2.zip` con instalador que sustituye solo
+/init en el ramdisk, backup del boot en SD y verificación.
+Simulado entero con boot.img falso; hardware real sin probar.
+Pasos en `docs/`.
