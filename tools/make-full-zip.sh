@@ -36,6 +36,7 @@ for app in launcher telefono navegador camera wifi actualizaciones bloqueo cubo;
 done
 chmod 755 "$work/asteroid/init" "$work/asteroid/bootpatch" "$work/asteroid/asteroid"
 mkdir -p "$(dirname "$out")"
+rm -f "$out"
 (cd "$work" && zip -qr -X "$out" META-INF asteroid)
 unzip -tq "$out" >/dev/null
 printf '%s  %s bytes  sha256 %s\n' "$out" "$(stat -c %s "$out")" "$(sha256sum "$out" | cut -d' ' -f1)"
