@@ -1,4 +1,4 @@
-/* Asteroid supervisor v2.2 nostdlib — Galaxy S3 mini GT-I8190.
+/* Asteroid supervisor v2.3 nostdlib — Galaxy S3 mini GT-I8190.
    v1.1 VIVIO: LED lento constante, sin loop, pantalla negra.
    Eso es el bucle post-exec-fallo de v1.1 (1 Hz): PID1 nostdlib
    ejecuta, pero exec /init.orig volvio con error y el fb no pinto
@@ -198,6 +198,14 @@ static void slog(const char*s){
   }
   klog(s);
 }
+static void slog_raw(const char*buf,long n){
+  const char*paths[2]={"/cache/android2rust/asteroid-stdout.log",
+    "/external_sd/asteroid-stdout.log"};
+  for(int i=0;i<2;i++){
+    long fd=sys3(5,(long)paths[i],1|0100|02000,0644);
+    if(fd>=0){ sys3(4,fd,(long)buf,n); sys3(118,fd,0,0); sys3(6,fd,0,0); }
+  }
+}
 static void slog_num(const char*pre,long n){
   char buf[96]; int i=0;
   while(pre[i]&&i<70){buf[i]=pre[i];i++;}
@@ -237,7 +245,7 @@ static int mount_cache(void){
   long esd=try_mount("/dev/block/mmcblk1p1","/external_sd","vfat");
   if(esd<0&&esd!=-16)
     try_mount("/dev/block/mmcblk1","/external_sd","vfat");
-  slog("<6>asteroid-supervisor v2.2 SD intentada, montando cache p23\n");
+  slog("<6>asteroid-supervisor v2.3 SD intentada, montando cache p23\n");
   /* Espera acotada a que eMMC enumere p23 en sysfs (5 s) */
   for(int i=0;i<25&&!exists("/sys/class/block/mmcblk0p23");i++)msleep(200);
   node_blk("/dev/block/mmcblk0p23",179,23);
@@ -257,7 +265,7 @@ static int mount_cache(void){
   slog_num("cache p23 mount fallo errno=",e<0?-e:e);
   fatal_cache(e);
 montada:
-  slog("<6>asteroid-supervisor v2.2 cache p23 montada\n");
+  slog("<6>asteroid-supervisor v2.3 cache p23 montada\n");
   if(!exists("/cache/android2rust/asteroid")){
     slog("cache montada pero falta /cache/android2rust/asteroid\n");
     stage_line="SIN SISTEMA";
@@ -266,10 +274,36 @@ montada:
   }
   return 1;
 }
+/* v2.3 ERROR 134 = SIGABRT del hijo Asteroid (musl/Rust) en
+   kernel 3.0. Causas medibles en codigo: el supervisor solo
+   creaba kmsg/console/null/fb; sin /dev/urandom, musl/Rust
+   (canario, HashMap RandomState: getrandom no existe en 3.0,
+   cae a /dev/urandom) aborta. Y devtmpfs del hijo puede tapar
+   nodos. Ahora el supervisor crea el /dev completo ANTES de
+   fork: urandom/random/zero/full/tty/ptmx/input, y captura
+   stdout+stderr del hijo por pipe a cache Y SD (panic visible
+   aunque un log falle). */
+static void dev_nodes(void){
+  sys3(39,(long)"/dev/graphics",0755,0);
+  sys3(39,(long)"/dev/input",0755,0);
+  sys3(39,(long)"/dev/pts",0755,0);
+  sys3(39,(long)"/dev/block",0755,0);
+  node("/dev/null",1,3); node("/dev/zero",1,5);
+  node("/dev/full",1,7); node("/dev/random",1,8);
+  node("/dev/urandom",1,9); node("/dev/kmsg",1,11);
+  node("/dev/tty",5,0); node("/dev/console",5,1);
+  node("/dev/ptmx",5,2);
+  node("/dev/graphics/fb0",29,0); node("/dev/fb0",29,0);
+  for(int i=0;i<16;i++){
+    char path[24]={'/','d','e','v','/','i','n','p','u','t','/','e','v','e','n','t',0};
+    int j=16; if(i>=10)path[j++]='0'+i/10; path[j++]='0'+i%10; path[j]=0;
+    node(path,13,64+i);
+  }
+}
 void _start(void){
   sys3(39,(long)"/proc",0755,0); sys3(39,(long)"/sys",0755,0);
   sys3(39,(long)"/dev",0755,0);
-  node("/dev/kmsg",1,11); node("/dev/console",5,1); node("/dev/null",1,3);
+  dev_nodes();
   sys5(21,(long)"proc",(long)"/proc",(long)"proc",0,0);
   sys5(21,(long)"sysfs",(long)"/sys",(long)"sysfs",0,0);
   sys3(39,(long)"/sys/fs/selinux",0755,0);
@@ -278,20 +312,31 @@ void _start(void){
   int fbok=fb_init();
   if(fbok){ stage_line="S3 MINI"; paint_stage("ASTEROID",0x0A3C7A); }
   mount_cache();
-  slog("<6>asteroid-supervisor v2.2 cache montada, sistema presente\n"); slog_num("fb xres=",var[0]); slog_num("fb yres=",var[1]); slog_num("fb bpp=",var[6]); slog_num("fb stride=",fb_stride); slog_num("fb smem=",fb_len);
+  slog("<6>asteroid-supervisor v2.3 cache montada, sistema presente\n"); slog_num("fb xres=",var[0]); slog_num("fb yres=",var[1]); slog_num("fb bpp=",var[6]); slog_num("fb stride=",fb_stride); slog_num("fb smem=",fb_len);
   int intento=0;
   for(;;){
     intento++;
     if(fbok){ stage_line="CARGANDO"; paint_stage("ASTEROID",0x0A3C7A); }
+    dev_nodes(); /* /dev completo otra vez antes de cada intento */
+    sys3(39,(long)"/cache/android2rust/data",0755,0);
+    sys3(39,(long)"/cache/android2rust/data/tmp",0755,0);
+    long pipefd[2]={-1,-1};
+    sys3(42,(long)pipefd,0,0); /* pipe: captura panic del hijo */
     long pid=sys3(2,0,0,0); /* fork */
     if(pid==0){
-      /* Hijo: Asteroid completo. Consola y entorno minimos. */
-      long cfd=sys3(5,(long)"/cache/android2rust/asteroid-stdout.log",1|0100|02000,0644);
-      if(cfd<0)cfd=sys3(5,(long)"/dev/console",2,0);
-      if(cfd>=0){ sys3(63,cfd,1,0); sys3(63,cfd,2,0); }
+      /* Hijo: Asteroid completo. stdin /dev/null (fd 0 valido:
+         std de Rust sanea 0/1/2 y sin /dev/null aborta),
+         stdout+stderr al pipe que el supervisor vuelca a
+         cache y SD. Stack rlimit 64MB para el hilo Dalvik. */
+      long nfd=sys3(5,(long)"/dev/null",0,0);
+      if(nfd>=0)sys3(63,nfd,0,0);
+      if(pipefd[1]>=0){ sys3(63,pipefd[1],1,0); sys3(63,pipefd[1],2,0); }
+      long rl[2]={64L*1024*1024,64L*1024*1024};
+      sys3(75,3,(long)rl,0); /* setrlimit RLIMIT_STACK */
       const char*argv[2]={"/cache/android2rust/asteroid",0};
-      const char*envp[4]={"PATH=/cache/android2rust:/sbin:/system/bin",
-        "HOME=/cache/android2rust/data","TMPDIR=/cache/android2rust/data/tmp",0};
+      const char*envp[7]={"PATH=/cache/android2rust:/sbin:/system/bin",
+        "HOME=/cache/android2rust/data","TMPDIR=/cache/android2rust/data/tmp",
+        "RUST_BACKTRACE=1","RUST_LIB_BACKTRACE=1","TZ=Europe/Madrid",0};
       long e=sys3(11,(long)"/cache/android2rust/asteroid",(long)argv,(long)envp);
       /* exec fallo: salir con errno como codigo */
       sys3(1,(long)(e<0?-e:127),0,0);
@@ -299,9 +344,25 @@ void _start(void){
     }
     if(pid<0){ led_errno(pid); }
     slog_num("asteroid hijo intento=",intento);
+    if(pipefd[1]>=0)sys3(6,pipefd[1],0,0);
+    if(pipefd[0]>=0)sys3(55,pipefd[0],4,2048); /* fcntl O_NONBLOCK */
     int status=0; long w;
-    /* wait4(pid,&status,0,0) = 114; recoger tambien zombies */
-    while((w=sys5(114,pid,(long)&status,0,0,0))<0 && w==-4){}
+    /* Drenar pipe mientras vive: panic a cache+SD sin bloquear
+       al hijo si escribe mucho. wait4 WNOHANG=1. */
+    for(;;){
+      char buf[1024]; long n;
+      if(pipefd[0]>=0)
+        while((n=sys3(3,pipefd[0],(long)buf,1024))>0)slog_raw(buf,n);
+      w=sys5(114,pid,(long)&status,1,0,0);
+      if(w==pid)break;
+      if(w<0&&w!=-4)break;
+      msleep(100);
+    }
+    if(pipefd[0]>=0){
+      char buf[1024]; long n;
+      while((n=sys3(3,pipefd[0],(long)buf,1024))>0)slog_raw(buf,n);
+      sys3(6,pipefd[0],0,0);
+    }
     long code=(status>>8)&0xff;
     if((status&0x7f)!=0)code=128+(status&0x7f); /* senal */
     slog_num("asteroid salio codigo=",code); slog_num("asteroid status=",status);
