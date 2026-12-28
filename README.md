@@ -127,3 +127,8 @@ Las APK que contienen bibliotecas solo ARM64 quedan dentro del ZIP en
 no se registran como apps ejecutables en el S3 Mini ARM32. El resto son
 candidatas a instalación, aún sin prueba de funcionamiento en hardware.
 Conviene colocar el ZIP en la SD externa para dejar `/cache` libre.
+El ejecutable incluye TLS para Toby Nav y Market 2; la red aún no se ha
+probado en este hardware.
+
+El canal OTA es propio del S3 Mini. Consulta [docs/ota-s3mini.md](docs/ota-s3mini.md)
+para firmar versiones 29 y posteriores en las releases de este repositorio.

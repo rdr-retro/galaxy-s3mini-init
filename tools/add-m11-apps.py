@@ -42,6 +42,7 @@ def main(m11_name: str, out_name: str) -> None:
                     for name in core}
         unsupported: list[str] = []
         duplicates: list[str] = []
+        replaced: list[str] = []
         for group, entries in sorted(groups.items()):
             payloads = [(entry.filename[len(prefix):], m11.read(entry)) for entry in entries]
             native = set().union(*(abis(data) for _, data in payloads))
@@ -52,6 +53,11 @@ def main(m11_name: str, out_name: str) -> None:
                     out.writestr("asteroid/unsupported/" + rel, data,
                                  compress_type=zipfile.ZIP_DEFLATED, compresslevel=1)
                     unsupported.append(rel)
+                    continue
+                if rel == "z17-actualizaciones.apk":
+                    out.writestr("asteroid/replaced/" + rel, data,
+                                 compress_type=zipfile.ZIP_DEFLATED, compresslevel=1)
+                    replaced.append("z17-actualizaciones.apk -> actualizaciones.apk (canal S3 Mini)")
                     continue
                 digest = hashlib.sha256(data).digest()
                 if digest in existing:
@@ -71,10 +77,11 @@ def main(m11_name: str, out_name: str) -> None:
                      + "\n".join(unsupported) + "\n")
         out.writestr("asteroid/duplicates.txt",
                      "Ya incluidas con el mismo contenido:\n"
-                     + "\n".join(duplicates) + "\n")
+                     + "\n".join(duplicates) + "\n"
+                     + "Sustituida por la variante S3 Mini:\n" + "\n".join(replaced) + "\n")
         print(f"M11: {len(groups)} grupos, {len(installed)} APK para instalar, "
               f"{len(unsupported)} APK solo ARM64 archivadas, "
-              f"{len(duplicates)} duplicadas")
+              f"{len(duplicates)} idénticas y {len(replaced)} sustituida")
 
 
 if __name__ == "__main__":
