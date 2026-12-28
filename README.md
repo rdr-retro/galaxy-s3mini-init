@@ -115,3 +115,15 @@ prefiltrados a 432×432 píxeles para el panel 480×800 con un objetivo de
 24 fps. Las pantallas rojas de error siguen disponibles para diagnóstico.
 El ZIP completo incluye el supervisor, el parcheador de boot, ASTEROID
 armv7 y ocho apps. Esta versión requiere prueba visual en el teléfono.
+
+## v2.8 — apps del M11 y Toby Nav
+
+El empaquetador puede añadir las apps del ZIP completo del M11 sin cargarlo
+todo en la RAM del recovery. El instalador extrae las APK una a una a
+`/cache/android2rust/apps` y comprueba el espacio disponible antes de
+escribir. Toby Nav 1.3 reemplaza el antiguo APK etiquetado «Navegador».
+Las APK que contienen bibliotecas solo ARM64 quedan dentro del ZIP en
+`asteroid/unsupported/`, con su lista en `asteroid/unsupported.txt`;
+no se registran como apps ejecutables en el S3 Mini ARM32. El resto son
+candidatas a instalación, aún sin prueba de funcionamiento en hardware.
+Conviene colocar el ZIP en la SD externa para dejar `/cache` libre.
