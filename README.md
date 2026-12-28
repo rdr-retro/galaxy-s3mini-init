@@ -97,3 +97,12 @@ init pinta ETAPA 1 antes de mounts y LED de teclas lento 1 Hz
 como latido si PID 1 vive. Zip `asteroid-s3mini-twrp-v0.9.zip`,
 instalador simulado entero con boot golden falso de direcciones
 malas a proposito y cpio 070702.
+
+v1.0 wrapper: v0.9 instalo FIN OK y la cabecera original ya era
+golden exacta, pero cambiamos cmdline "" -> console=ttyS1 y
+truncamos el trailer (9545728 -> 18944 no nulos); bootloop igual.
+v1.0 preserva cabecera/cmdline/trailer exactos (boot rellenado al
+tamano de particion) y el init es un wrapper: LED lento y pantalla
+color 12 s, desmonta y exec al init original renombrado init.orig.
+Discrimina reempaquetado/ejecucion de PID 1 frente a la logica
+posterior de v0.9. Zip `asteroid-s3mini-twrp-v1.0.zip`.

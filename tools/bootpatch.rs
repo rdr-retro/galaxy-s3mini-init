@@ -133,6 +133,84 @@ fn cpio_replace(data: &[u8], new_init: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
+
+// v1.0 discriminante: renombra el init original a init.orig intacto
+// (mismo ino/nlink/datos: los hardlinks siguen apuntando a el) e
+// inserta nuestro wrapper como init con ino unico. Resto byte a byte.
+fn cpio_wrap(data: &[u8], wrapper: &[u8]) -> Option<Vec<u8>> {
+    // Primera pasada: ino maximo y validar estructura.
+    let mut off = 0usize; let mut max_ino = 0usize; let mut found = false;
+    loop {
+        if off + 110 > data.len() || (&data[off..off+6] != b"070701" && &data[off..off+6] != b"070702") { return None; }
+        let ino = hex8(&data[off+6..off+14])?;
+        let namesize = hex8(&data[off+94..off+102])?;
+        let filesize = hex8(&data[off+54..off+62])?;
+        let name_start = off + 110;
+        let name_end = name_start.checked_add(namesize)?;
+        if name_end > data.len() { return None; }
+        let name = &data[name_start..name_end.saturating_sub(1)];
+        let data_start = (name_end + 3) & !3;
+        let data_end = data_start.checked_add(filesize)?;
+        if data_end > data.len() { return None; }
+        max_ino = max_ino.max(ino);
+        if name == b"TRAILER!!!" { break; }
+        if name == b"init" || name == b"./init" { found = true; }
+        off = (data_end + 3) & !3;
+    }
+    if !found { return None; }
+    let mut out = Vec::with_capacity(data.len() + wrapper.len() + 512);
+    let mut off = 0usize; let mut inserted = false;
+    loop {
+        let namesize = hex8(&data[off+94..off+102])?;
+        let filesize = hex8(&data[off+54..off+62])?;
+        let name_start = off + 110;
+        let name_end = name_start + namesize;
+        let name = &data[name_start..name_end.saturating_sub(1)];
+        let data_start = (name_end + 3) & !3;
+        let data_end = data_start + filesize;
+        let next = (data_end + 3) & !3;
+        if name == b"TRAILER!!!" {
+            if !inserted { return None; }
+            out.extend_from_slice(&data[off..next.min(data.len())]);
+            while out.len() % 512 != 0 { out.push(0); }
+            if out.len() < data.len() { out.resize(data.len(), 0); }
+            return Some(out);
+        }
+        if (name == b"init" || name == b"./init") && !inserted {
+            // Wrapper como init, ino unico, 0755 uid/gid 0 nlink 1.
+            let mut hdr = data[off..off+110].to_vec();
+            hdr[6..14].copy_from_slice(format!("{:08X}", max_ino + 1).as_bytes());
+            hdr[14..22].copy_from_slice(b"000081ED");
+            hdr[22..30].copy_from_slice(b"00000000");
+            hdr[30..38].copy_from_slice(b"00000000");
+            hdr[38..46].copy_from_slice(b"00000001");
+            hdr[54..62].copy_from_slice(format!("{:08X}", wrapper.len()).as_bytes());
+            hdr[94..102].copy_from_slice(b"00000005"); // "init\0"
+            if &hdr[0..6] == b"070702" {
+                let sum: u32 = wrapper.iter().map(|&x| x as u32).sum();
+                hdr[102..110].copy_from_slice(format!("{sum:08X}").as_bytes());
+            } else { hdr[102..110].copy_from_slice(b"00000000"); }
+            out.extend_from_slice(&hdr);
+            out.extend_from_slice(b"init\0");
+            while out.len() % 4 != 0 { out.push(0); }
+            out.extend_from_slice(wrapper);
+            while out.len() % 4 != 0 { out.push(0); }
+            // Init original renombrado a init.orig, todo lo demas igual.
+            let mut hdr2 = data[off..off+110].to_vec();
+            hdr2[94..102].copy_from_slice(b"0000000A"); // "init.orig\0"
+            out.extend_from_slice(&hdr2);
+            out.extend_from_slice(b"init.orig\0");
+            while out.len() % 4 != 0 { out.push(0); }
+            out.extend_from_slice(&data[data_start..data_end]);
+            while out.len() % 4 != 0 { out.push(0); }
+            inserted = true;
+        } else {
+            out.extend_from_slice(&data[off..next.min(data.len())]);
+        }
+        off = next;
+    }
+}
+
 // Formato del ramdisk por magic, dentro del binario: en TWRP viejo
 // `head -c 2 | od -An -tx1` devolvia vacio y el instalador abortaba
 // con "ramdisk no es gzip ()" aunque el ramdisk era gzip valido.
@@ -182,6 +260,17 @@ fn main() {
         }
         return;
     }
+    if a[1] == "cpio-wrap" {
+        if a.len() < 5 { exit(2); }
+        let rd = fs::read(&a[2]).unwrap_or_else(|e| { eprintln!("ERROR ramdisk: {e}"); exit(2); });
+        let init = fs::read(&a[3]).unwrap_or_else(|e| { eprintln!("ERROR init: {e}"); exit(2); });
+        match cpio_wrap(&rd, &init) {
+            Some(out) => { fs::write(&a[4], &out).unwrap();
+                println!("cpio: wrapper como init, original como init.orig, {} -> {} bytes", rd.len(), out.len()); }
+            None => { eprintln!("ERROR: cpio newc no reconocido o sin /init"); exit(2); }
+        }
+        return;
+    }
     let boot = fs::read(&a[2]).unwrap_or_else(|e| { eprintln!("ERROR leyendo boot: {e}"); exit(2); });
     let hd = parse(&boot);
     let (koff, roff, soff, end) = offsets(&hd);
@@ -204,26 +293,18 @@ fn main() {
         "pack" => {
             if a.len() < 5 { exit(2); }
             let ram = fs::read(&a[3]).unwrap();
-            // Cabecera golden exacta: pagina 2048 y direcciones de
-            // BoardConfig, no las heredadas sin verificar.
-            let page = GOLDEN_PAGE;
+            // v1.0: cabecera original EXACTA salvo ramdisk_size e id.
+            // v0.9 cambio cmdline "" -> console=ttyS1 y trunco el
+            // trailer: variables nuestras, fuera. La cabecera ya era
+            // golden exacta segun el log de v0.9.
+            let page = hd.page;
             let mut out = vec![0u8; page];
             out[..page.min(boot.len())].copy_from_slice(&boot[..page.min(boot.len())]);
-            put32(&mut out, 12, GOLDEN_KADDR);
             put32(&mut out, 16, ram.len() as u32);
-            put32(&mut out, 20, GOLDEN_RADDR);
-            put32(&mut out, 28, GOLDEN_SADDR);
-            put32(&mut out, 32, GOLDEN_TAGS);
-            put32(&mut out, 36, page as u32);
-            if out[64] == 0 {
-                let cl = b"console=ttyS1,115200n8";
-                out[64..64+cl.len()].copy_from_slice(cl);
-            }
-            eprintln!("pack golden page={page} kernel@{GOLDEN_KADDR:#x} ramdisk@{GOLDEN_RADDR:#x} second@{GOLDEN_SADDR:#x} tags@{GOLDEN_TAGS:#x} (original page={} kernel@{:#x} ramdisk@{:#x} second@{:#x} tags@{:#x})",
-                hd.page, hd.kaddr, hd.raddr, hd.saddr, hd.tags);
+            eprintln!("pack preserva cabecera/cmdline originales page={page} kernel@{:#x} ramdisk@{:#x} second@{:#x} tags@{:#x}",
+                hd.kaddr, hd.raddr, hd.saddr, hd.tags);
             let kernel = &boot[koff..koff + hd.ksize];
             let second = &boot[soff..soff + hd.ssize];
-            // id = sha1(kernel||ksize||ramdisk||rsize||second||ssize)
             let mut iddata = Vec::new();
             iddata.extend_from_slice(kernel); iddata.extend_from_slice(&(hd.ksize as u32).to_le_bytes());
             iddata.extend_from_slice(&ram); iddata.extend_from_slice(&(ram.len() as u32).to_le_bytes());
@@ -239,14 +320,15 @@ fn main() {
             push(&mut out, kernel);
             push(&mut out, &ram);
             push(&mut out, second);
-            // Trailer Samsung/dt intacto, pero sin el relleno de ceros
-            // de la particion: el instalador lee la particion entera y
-            // ese relleno haria el boot nuevo mayor que la particion.
+            // Trailer integro: todos sus bytes no nulos tras el nuevo
+            // fin, y relleno de ceros hasta el tamano original leido
+            // de la particion. Nada se trunca ni se pierde.
             let mut trailer = &boot[end..];
             while trailer.last() == Some(&0) { trailer = &trailer[..trailer.len() - 1]; }
             out.extend_from_slice(trailer);
+            if out.len() < boot.len() { out.resize(boot.len(), 0); }
             fs::write(&a[4], &out).unwrap();
-            println!("nuevo boot {} bytes (ramdisk {})", out.len(), ram.len());
+            println!("nuevo boot {} bytes (ramdisk {}, trailer no nulo {})", out.len(), ram.len(), trailer.len());
         }
         _ => exit(2),
     }

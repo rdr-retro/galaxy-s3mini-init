@@ -6,9 +6,9 @@ FD=$2
 ZIP=$3
 ui() { echo "ui_print $1" >&$FD; echo "ui_print" >&$FD; }
 SDLOG=${ASTEROID_SD:-/external_sd}; [ -d "$SDLOG" ] || SDLOG=/sdcard
-ilog() { echo "v0.9 $1" >> "$SDLOG/asteroid-install.log" 2>/dev/null; }
+ilog() { echo "v1.0 $1" >> "$SDLOG/asteroid-install.log" 2>/dev/null; }
 fail() { ui "ERROR: $1"; ilog "FALLO: $1 (boot puede estar tocado solo si fue tras dd)"; exit 1; }
-ui "Asteroid-Rust v0.9 golden para Galaxy S3 mini (GT-I8190)"
+ui "Asteroid-Rust v1.0 wrapper para Galaxy S3 mini (GT-I8190)"
 # Deteccion de modelo: en TWRP viejo getprop puede devolver vacio
 # (visto en S3 mini TWRP 2.6.3.0), asi que se cruzan varias fuentes.
 # ASTEROID_PROP_ROOT solo se usa en simulacion en PC.
@@ -70,11 +70,11 @@ mkdir -p "$SD/asteroid-backup" 2>/dev/null
 dd if="$BOOT" of=/tmp/asteroid/boot-orig.img bs=4096 2>/dev/null || fail "no puedo leer boot"
 cp /tmp/asteroid/boot-orig.img "$SD/asteroid-backup/boot-orig-golden.img" 2>/dev/null
 [ -s "$SD/asteroid-backup/boot-orig-golden.img" ] || ui "AVISO: backup en SD no confirmado"
-echo "instalador v0.9 boot=$BOOT ident=$IDENT" >> "$SD/asteroid-install.log" 2>/dev/null
+echo "instalador v1.0 boot=$BOOT ident=$IDENT" >> "$SD/asteroid-install.log" 2>/dev/null
 ilog "backup ok, parcheando"
 ui "Backup boot en $SD/asteroid-backup/"
 /tmp/asteroid/asteroid/bootpatch info /tmp/asteroid/boot-orig.img >> "$SD/asteroid-install.log" 2>&1 || fail "boot.img no reconocido"
-ilog "cabecera original arriba; golden: page=2048 kernel@0x8000 ramdisk@0x02000000 second@0x00f00000 tags@0x100"
+ilog "cabecera original arriba; v1.0 la preserva exacta salvo ramdisk_size/id, cmdline y trailer intactos"
 /tmp/asteroid/asteroid/bootpatch extract /tmp/asteroid/boot-orig.img /tmp/asteroid/ramdisk.gz || fail "extraer ramdisk"
 # Cpio en sitio: sustituir SOLO /init conservando nodos /dev, enlaces
 # y permisos del ramdisk stock. Extraer/reempaquetar con busybox cpio
@@ -94,7 +94,7 @@ case "$FORMAT" in
   *) fail "ramdisk formato $FORMAT no soportado, no toco nada" ;;
 esac
 [ -s /tmp/asteroid/ramdisk.cpio ] || fail "no pude descomprimir ramdisk $FORMAT, no toco nada"
-/tmp/asteroid/asteroid/bootpatch cpio-replace /tmp/asteroid/ramdisk.cpio /tmp/asteroid/asteroid/init /tmp/asteroid/ramdisk-new.cpio || fail "ramdisk sin /init o cpio raro, no toco nada"
+/tmp/asteroid/asteroid/bootpatch cpio-wrap /tmp/asteroid/ramdisk.cpio /tmp/asteroid/asteroid/init /tmp/asteroid/ramdisk-new.cpio || fail "ramdisk sin /init o cpio raro, no toco nada"
 gzip -9 -c /tmp/asteroid/ramdisk-new.cpio > /tmp/asteroid/ramdisk-new.gz || fail "reempaquetar ramdisk"
 /tmp/asteroid/asteroid/bootpatch pack /tmp/asteroid/boot-orig.img /tmp/asteroid/ramdisk-new.gz /tmp/asteroid/boot-new.img >> "$SD/asteroid-install.log" 2>&1 || fail "reempaquetar boot"
 /tmp/asteroid/asteroid/bootpatch info /tmp/asteroid/boot-new.img >> "$SD/asteroid-install.log" 2>&1 || fail "boot nuevo invalido"
@@ -108,6 +108,7 @@ sync
 dd if="$BOOT" of=/tmp/asteroid/boot-check.img bs=4096 count=$(( (NEWSIZE + 4095) / 4096 )) 2>/dev/null
 head -c "$NEWSIZE" /tmp/asteroid/boot-check.img > /tmp/asteroid/boot-check2.img; cmp /tmp/asteroid/boot-new.img /tmp/asteroid/boot-check2.img || fail "verificacion boot fallo, restaura backup"
 ilog "FIN OK boot escrito y verificado"
-ui "Asteroid-Rust instalado. Reinicia sin wipe cache."
+ui "Wrapper instalado. Reinicia sin wipe cache."
+ui "Esperado: LED lento + pantalla color 12 s y luego Android."
 ui "Log en SD: asteroid-init.log. Volver: restaurar boot backup en TWRP."
 exit 0
