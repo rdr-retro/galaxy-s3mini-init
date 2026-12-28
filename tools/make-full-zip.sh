@@ -32,7 +32,7 @@ cp "$bootpatch" "$work/asteroid/bootpatch"
 cp "$asteroid" "$work/asteroid/asteroid"
 cp "$source_dir/LICENSE" "$source_dir/NOTICE" "$work/asteroid/"
 printf "Fuente ASTEROID\nhttps://github.com/rdr-retro/Asteroid-Rust/tree/%s\n" "$(git -C "$source_dir" rev-parse HEAD)" > "$work/asteroid/SOURCE.txt"
-printf "Fuente del supervisor\nhttps://github.com/rdr-retro/galaxy-s3mini-init\n" >> "$work/asteroid/SOURCE.txt"
+printf "Fuente del supervisor e instalador\nhttps://github.com/rdr-retro/galaxy-s3mini-init/tree/%s\n" "$(git -C "$root" rev-parse HEAD)" >> "$work/asteroid/SOURCE.txt"
 for app in launcher telefono navegador camera wifi actualizaciones bloqueo cubo; do
     cp "$apps/$app.apk" "$work/asteroid/apps/$app.apk"
 done
