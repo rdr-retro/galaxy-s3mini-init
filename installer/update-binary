@@ -83,6 +83,8 @@ if [ -z "$ASTEROID_CACHE" ]; then
 fi
 [ -f /tmp/asteroid/asteroid/asteroid ] || fail "falta asteroid/asteroid (sistema armv7) en el zip"
 [ -s /tmp/asteroid/asteroid/app-files.txt ] || fail "falta lista de apps en el zip"
+APPS_NEW="$CACHE/android2rust/apps.v2.8-new"
+rm -rf "$APPS_NEW"
 NEED=$(cat /tmp/asteroid/asteroid/app-bytes.txt 2>/dev/null)
 case "$NEED" in ''|*[!0-9]*) fail "tamano de apps invalido" ;; esac
 FREE_KB=$(df -k "$CACHE" | tail -n 1 | awk '{print $4}')
@@ -92,8 +94,6 @@ NEED_KB=$(( (NEED + 1023) / 1024 + 32768 ))
 mkdir -p "$CACHE/android2rust/data/tmp" || fail "crear $CACHE/android2rust"
 cp /tmp/asteroid/asteroid/asteroid "$CACHE/android2rust/asteroid.new" || fail "copiar sistema a cache"
 chmod 755 "$CACHE/android2rust/asteroid.new"
-APPS_NEW="$CACHE/android2rust/apps.v2.8-new"
-rm -rf "$APPS_NEW"
 mkdir -p "$APPS_NEW" || fail "crear directorio temporal de apps"
 N=0
 while IFS= read -r REL; do
