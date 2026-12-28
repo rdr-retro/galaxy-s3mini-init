@@ -5,8 +5,10 @@
 FD=$2
 ZIP=$3
 ui() { echo "ui_print $1" >&$FD; echo "ui_print" >&$FD; }
-fail() { ui "ERROR: $1"; ui "Boot NO tocado."; exit 1; }
-ui "Asteroid-Rust v0.7 diagnostico para Galaxy S3 mini (GT-I8190)"
+SDLOG=${ASTEROID_SD:-/external_sd}; [ -d "$SDLOG" ] || SDLOG=/sdcard
+ilog() { echo "v0.8 $1" >> "$SDLOG/asteroid-install.log" 2>/dev/null; }
+fail() { ui "ERROR: $1"; ilog "FALLO: $1 (boot puede estar tocado solo si fue tras dd)"; exit 1; }
+ui "Asteroid-Rust v0.8 minimo para Galaxy S3 mini (GT-I8190)"
 # Deteccion de modelo: en TWRP viejo getprop puede devolver vacio
 # (visto en S3 mini TWRP 2.6.3.0), asi que se cruzan varias fuentes.
 # ASTEROID_PROP_ROOT solo se usa en simulacion en PC.
@@ -68,7 +70,8 @@ mkdir -p "$SD/asteroid-backup" 2>/dev/null
 dd if="$BOOT" of=/tmp/asteroid/boot-orig.img bs=4096 2>/dev/null || fail "no puedo leer boot"
 cp /tmp/asteroid/boot-orig.img "$SD/asteroid-backup/boot-orig-golden.img" 2>/dev/null
 [ -s "$SD/asteroid-backup/boot-orig-golden.img" ] || ui "AVISO: backup en SD no confirmado"
-echo "instalador v0.7 boot=$BOOT ident=$IDENT" >> "$SD/asteroid-install.log" 2>/dev/null
+echo "instalador v0.8 boot=$BOOT ident=$IDENT" >> "$SD/asteroid-install.log" 2>/dev/null
+ilog "backup ok, parcheando"
 ui "Backup boot en $SD/asteroid-backup/"
 /tmp/asteroid/asteroid/bootpatch info /tmp/asteroid/boot-orig.img || fail "boot.img no reconocido"
 /tmp/asteroid/asteroid/bootpatch extract /tmp/asteroid/boot-orig.img /tmp/asteroid/ramdisk.gz || fail "extraer ramdisk"
@@ -78,6 +81,7 @@ ui "Backup boot en $SD/asteroid-backup/"
 # Formato detectado por bootpatch (magic en el binario). Nada de od:
 # en TWRP viejo devolvia vacio y abortaba con "ramdisk no es gzip ()".
 FORMAT=$(/tmp/asteroid/asteroid/bootpatch ramdisk-format /tmp/asteroid/ramdisk.gz) || fail "no puedo leer el ramdisk, no toco nada"
+ilog "ramdisk formato $FORMAT"
 ui "Ramdisk: $FORMAT"
 case "$FORMAT" in
   gzip)  gzip -dc /tmp/asteroid/ramdisk.gz > /tmp/asteroid/ramdisk.cpio ;;
@@ -96,11 +100,13 @@ gzip -9 -c /tmp/asteroid/ramdisk-new.cpio > /tmp/asteroid/ramdisk-new.gz || fail
 NEWSIZE=$(stat -c %s /tmp/asteroid/boot-new.img 2>/dev/null || wc -c < /tmp/asteroid/boot-new.img)
 OLDSIZE=$(stat -c %s /tmp/asteroid/boot-orig.img 2>/dev/null || wc -c < /tmp/asteroid/boot-orig.img)
 [ "$NEWSIZE" -le "$OLDSIZE" ] || fail "boot nuevo $NEWSIZE > particion $OLDSIZE"
+ilog "boot nuevo $NEWSIZE bytes, escribiendo"
 ui "Escribiendo boot ($NEWSIZE bytes)..."
 dd if=/tmp/asteroid/boot-new.img of="$BOOT" bs=4096 2>/dev/null || fail "escribir boot"
 sync
 dd if="$BOOT" of=/tmp/asteroid/boot-check.img bs=4096 count=$(( (NEWSIZE + 4095) / 4096 )) 2>/dev/null
 head -c "$NEWSIZE" /tmp/asteroid/boot-check.img > /tmp/asteroid/boot-check2.img; cmp /tmp/asteroid/boot-new.img /tmp/asteroid/boot-check2.img || fail "verificacion boot fallo, restaura backup"
+ilog "FIN OK boot escrito y verificado"
 ui "Asteroid-Rust instalado. Reinicia sin wipe cache."
 ui "Log en SD: asteroid-init.log. Volver: restaurar boot backup en TWRP."
 exit 0

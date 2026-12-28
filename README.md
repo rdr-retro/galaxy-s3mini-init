@@ -74,3 +74,12 @@ con magic close si el hilo no arranca, instalador verifica
 ELF32 ARM y deja asteroid-install.log en SD. Zip
 `asteroid-s3mini-twrp-v0.7.zip`, instalador simulado entero.
 Busca el dato del bootloop, no promete arreglo. Pasos en docs/.
+
+v0.8 minimo: tras bootloop v0.7 (solo logo Samsung, install.log
+de una linea escrita ANTES de parchear: no probaba instalacion
+completa). bootpatch hard-float si ejecuto en TWRP, asi que no
+es ELF/ABI. Init minimo sin hilos (watchdog en bucle principal
+tras pintar), sin storage/SELinux/tactil al principio, contador
+de segundos en pantalla, soft-float musleabi. Instalador loguea
+cada paso y FIN OK tras dd verificado. Zip
+`asteroid-s3mini-twrp-v0.8.zip`, instalador simulado entero.
