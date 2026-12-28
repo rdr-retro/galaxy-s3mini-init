@@ -6,9 +6,9 @@ FD=$2
 ZIP=$3
 ui() { echo "ui_print $1" >&$FD; echo "ui_print" >&$FD; }
 SDLOG=${ASTEROID_SD:-/external_sd}; [ -d "$SDLOG" ] || SDLOG=/sdcard
-ilog() { echo "v1.2 $1" >> "$SDLOG/asteroid-install.log" 2>/dev/null; }
+ilog() { echo "v2.0 $1" >> "$SDLOG/asteroid-install.log" 2>/dev/null; }
 fail() { ui "ERROR: $1"; ilog "FALLO: $1 (boot puede estar tocado solo si fue tras dd)"; exit 1; }
-ui "Asteroid-Rust v1.2 wrapper nostdlib para Galaxy S3 mini (GT-I8190)"
+ui "Asteroid-Rust v2.0 Asteroid completo variante S3 mini para Galaxy S3 mini (GT-I8190)"
 # Deteccion de modelo: en TWRP viejo getprop puede devolver vacio
 # (visto en S3 mini TWRP 2.6.3.0), asi que se cruzan varias fuentes.
 # ASTEROID_PROP_ROOT solo se usa en simulacion en PC.
@@ -70,11 +70,32 @@ mkdir -p "$SD/asteroid-backup" 2>/dev/null
 dd if="$BOOT" of=/tmp/asteroid/boot-orig.img bs=4096 2>/dev/null || fail "no puedo leer boot"
 cp /tmp/asteroid/boot-orig.img "$SD/asteroid-backup/boot-orig-golden.img" 2>/dev/null
 [ -s "$SD/asteroid-backup/boot-orig-golden.img" ] || ui "AVISO: backup en SD no confirmado"
-echo "instalador v1.2 boot=$BOOT ident=$IDENT" >> "$SD/asteroid-install.log" 2>/dev/null
+echo "instalador v2.0 boot=$BOOT ident=$IDENT" >> "$SD/asteroid-install.log" 2>/dev/null
 ilog "backup ok, parcheando"
+# --- Sistema Asteroid completo en /cache/android2rust ---
+# Cache golden = mmcblk0p23 (826 MB). En TWRP /cache suele venir
+# montada; si no, montar. ASTEROID_CACHE solo para simulacion.
+CACHE=${ASTEROID_CACHE:-/cache}
+if [ -z "$ASTEROID_CACHE" ]; then
+  grep -q " /cache " /proc/mounts 2>/dev/null || mount /dev/block/mmcblk0p23 /cache 2>/dev/null
+  grep -q " /cache " /proc/mounts 2>/dev/null || fail "no puedo montar /cache (mmcblk0p23), no toco boot"
+fi
+[ -f /tmp/asteroid/asteroid/asteroid ] || fail "falta asteroid/asteroid (sistema armv7) en el zip"
+[ -f /tmp/asteroid/asteroid/apps/launcher.apk ] || fail "falta apps/launcher.apk en el zip"
+mkdir -p "$CACHE/android2rust/apps" "$CACHE/android2rust/data/tmp" || fail "crear $CACHE/android2rust"
+cp /tmp/asteroid/asteroid/asteroid "$CACHE/android2rust/asteroid.new" || fail "copiar sistema a cache"
+chmod 755 "$CACHE/android2rust/asteroid.new"
+mv "$CACHE/android2rust/asteroid.new" "$CACHE/android2rust/asteroid" || fail "activar sistema en cache"
+cp /tmp/asteroid/asteroid/apps/*.apk "$CACHE/android2rust/apps/" || fail "copiar apps a cache"
+sync
+[ -s "$CACHE/android2rust/asteroid" ] || fail "sistema en cache vacio"
+[ -s "$CACHE/android2rust/apps/launcher.apk" ] || fail "launcher en cache vacio"
+ilog "sistema Asteroid armv7 + apps instalados en $CACHE/android2rust"
+ui "Sistema Asteroid instalado en cache."
+
 ui "Backup boot en $SD/asteroid-backup/"
 /tmp/asteroid/asteroid/bootpatch info /tmp/asteroid/boot-orig.img >> "$SD/asteroid-install.log" 2>&1 || fail "boot.img no reconocido"
-ilog "cabecera original arriba; v1.2 la preserva exacta salvo ramdisk_size/id, cmdline y trailer intactos"
+ilog "cabecera original arriba; v2.0 la preserva exacta salvo ramdisk_size/id, cmdline y trailer intactos"
 /tmp/asteroid/asteroid/bootpatch extract /tmp/asteroid/boot-orig.img /tmp/asteroid/ramdisk.gz || fail "extraer ramdisk"
 # Cpio en sitio: sustituir SOLO /init conservando nodos /dev, enlaces
 # y permisos del ramdisk stock. Extraer/reempaquetar con busybox cpio
@@ -108,7 +129,7 @@ sync
 dd if="$BOOT" of=/tmp/asteroid/boot-check.img bs=4096 count=$(( (NEWSIZE + 4095) / 4096 )) 2>/dev/null
 head -c "$NEWSIZE" /tmp/asteroid/boot-check.img > /tmp/asteroid/boot-check2.img; cmp /tmp/asteroid/boot-new.img /tmp/asteroid/boot-check2.img || fail "verificacion boot fallo, restaura backup"
 ilog "FIN OK boot escrito y verificado"
-ui "Wrapper instalado. Reinicia sin wipe cache."
-ui "Esperado: ASTEROID ETAPA 2 en color, doble LED 6 s y luego Android CM; si exec falla, LED cuenta el errno."
+ui "Asteroid v2.0 instalado en cache. Reinicia sin wipe cache."
+ui "Esperado: ASTEROID S3 MINI, bootanimation y escritorio Asteroid 480x800. Si muere, ERROR n en pantalla y LED cuenta n."
 ui "Log en SD: asteroid-init.log. Volver: restaurar boot backup en TWRP."
 exit 0
