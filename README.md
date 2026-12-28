@@ -83,3 +83,17 @@ tras pintar), sin storage/SELinux/tactil al principio, contador
 de segundos en pantalla, soft-float musleabi. Instalador loguea
 cada paso y FIN OK tras dd verificado. Zip
 `asteroid-s3mini-twrp-v0.8.zip`, instalador simulado entero.
+
+v0.9 golden: v0.8 instalo FIN OK (boot 7232000 bytes verificado)
+pero solo logo Samsung, LED de teclas parpadeando rapido y
+bootloop, sin stage log. BoardConfig golden: base 0, pagesize
+2048, kernel_offset 0x00008000, ramdisk_offset 0x02000000,
+tags_offset 0x00000100, second_offset 0x00f00000, cmdline
+console=ttyS1,115200n8. bootpatch heredaba la cabecera original
+sin fijar ni registrar direcciones: variable no medida. v0.9 las
+fija exactas y las loguea antes/despues en asteroid-install.log,
+cpio 070702 con checksum recalculado y init nlink=1 uid/gid=0,
+init pinta ETAPA 1 antes de mounts y LED de teclas lento 1 Hz
+como latido si PID 1 vive. Zip `asteroid-s3mini-twrp-v0.9.zip`,
+instalador simulado entero con boot golden falso de direcciones
+malas a proposito y cpio 070702.

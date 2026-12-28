@@ -1,4 +1,4 @@
-//! Asteroid-Rust init minimo v0.8 — Galaxy S3 mini (GT-I8190).
+//! Asteroid-Rust init minimo v0.9 — Galaxy S3 mini (GT-I8190).
 //! Diagnostico discriminante tras bootloop v0.2-v0.7 (solo logo
 //! Samsung y reinicio, sin stage log).
 //!
@@ -24,7 +24,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::io::AsRawFd;
 use std::time::{Duration, Instant};
 
-pub const VERSION: &str = "v0.8 MINIMO";
+pub const VERSION: &str = "v0.9 GOLDEN";
 const SCREEN_W: u32 = 480;
 const SCREEN_H: u32 = 800;
 
@@ -201,7 +201,10 @@ fn run() {
             if fd >= 0 { dup2(fd, 0); dup2(fd, 1); dup2(fd, 2); if fd > 2 { close(fd); } break; }
         }
     }
-    log("etapa 1: init ejecutado, nodos minimos");
+    // Pintar ANTES de cualquier mount: si esto se ve, PID 1 ejecuto.
+    let mut fb = Fb::open();
+    if let Some(f) = fb.as_mut() { f.draw(1, 0, "PID1 VIVO"); }
+    log("etapa 1: init ejecutado, nodos minimos, primer pintado");
     do_mount("proc", "/proc", "proc");
     do_mount("sysfs", "/sys", "sysfs");
     // Nodo fb real desde sysfs si difiere del clasico 29:0.
@@ -214,7 +217,7 @@ fn run() {
     }
     let _ = fs::write("/sys/power/wake_lock", "asteroid-init");
     let _ = fs::write("/sys/class/graphics/fb0/blank", "0");
-    let mut fb = Fb::open();
+    if fb.is_none() { fb = Fb::open(); }
     log(&format!("etapa 2: proc/sys, fb {}", if fb.is_some() { "abierto" } else { "NO abre" }));
     if let Some(f) = fb.as_mut() { f.draw(2, 0, "SIN WATCHDOG AUN"); }
     // Watchdog DESPUES de pintar, alimentado en este mismo bucle.
@@ -240,7 +243,16 @@ fn run() {
     log(&format!("etapa 4: sd {}", if sd { "montada" } else { "no" }));
     if let Some(f) = fb.as_mut() { f.draw(4, t0.elapsed().as_secs(), if sd { "SD OK LOG" } else { "SD NO" }); }
     log("etapa 5: bucle vivo alimentando watchdog");
+    let mut led_on = false;
     loop {
+        // Latido LED teclas 1 Hz: vivo aunque fb no se vea. El
+        // parpadeo rapido de panic del kernel es otra cosa.
+        led_on = !led_on;
+        for led in ["/sys/class/leds/button-backlight/brightness",
+                    "/sys/class/leds/touchkey/brightness",
+                    "/sys/class/sec/sec_touchkey/brightness"] {
+            let _ = fs::write(led, if led_on { "255" } else { "0" });
+        }
         if let Some(f) = wd.as_mut() {
             let _ = f.write_all(b"\0");
             unsafe { ioctl(f.as_raw_fd(), 0x80045705, 0usize) };

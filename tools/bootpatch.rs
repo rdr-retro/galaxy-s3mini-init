@@ -10,7 +10,18 @@ fn u32le(b: &[u8], o: usize) -> u32 { u32::from_le_bytes([b[o], b[o+1], b[o+2], 
 fn put32(b: &mut [u8], o: usize, v: u32) { b[o..o+4].copy_from_slice(&v.to_le_bytes()); }
 fn align(n: usize, page: usize) -> usize { (n + page - 1) / page * page }
 
-struct Boot { page: usize, ksize: usize, rsize: usize, ssize: usize }
+struct Boot { page: usize, ksize: usize, rsize: usize, ssize: usize,
+    kaddr: u32, raddr: u32, saddr: u32, tags: u32 }
+// BoardConfig golden (GT-I8190): base 0x00000000, pagesize 2048,
+// kernel_offset 0x00008000, ramdisk_offset 0x02000000,
+// tags_offset 0x00000100, second_offset 0x00f00000.
+// v0.8 heredaba la cabecera original sin fijar ni registrar estas
+// direcciones: variable no medida en el bootloop.
+const GOLDEN_PAGE: usize = 2048;
+const GOLDEN_KADDR: u32 = 0x0000_8000;
+const GOLDEN_RADDR: u32 = 0x0200_0000;
+const GOLDEN_SADDR: u32 = 0x00f0_0000;
+const GOLDEN_TAGS: u32 = 0x0000_0100;
 fn parse(b: &[u8]) -> Boot {
     if b.len() < 2048 || &b[0..8] != b"ANDROID!" {
         eprintln!("ERROR: no es boot.img ANDROID!"); exit(2);
@@ -19,7 +30,8 @@ fn parse(b: &[u8]) -> Boot {
     if page < 512 || page > 65536 || !page.is_power_of_two() {
         eprintln!("ERROR: page_size raro {page}"); exit(2);
     }
-    Boot { page, ksize: u32le(b,8) as usize, rsize: u32le(b,16) as usize, ssize: u32le(b,24) as usize }
+    Boot { page, ksize: u32le(b,8) as usize, rsize: u32le(b,16) as usize, ssize: u32le(b,24) as usize,
+        kaddr: u32le(b,12), raddr: u32le(b,20), saddr: u32le(b,28), tags: u32le(b,32) }
 }
 fn offsets(b: &Boot) -> (usize, usize, usize, usize) {
     let k = b.page;
@@ -71,7 +83,7 @@ fn cpio_replace(data: &[u8], new_init: &[u8]) -> Option<Vec<u8>> {
     let mut off = 0usize;
     let mut replaced = false;
     loop {
-        if off + 110 > data.len() || &data[off..off+6] != b"070701" { return None; }
+        if off + 110 > data.len() || (&data[off..off+6] != b"070701" && &data[off..off+6] != b"070702") { return None; }
         let namesize = hex8(&data[off+94..off+102])?;
         let filesize = hex8(&data[off+54..off+62])?;
         let name_start = off + 110;
@@ -93,8 +105,21 @@ fn cpio_replace(data: &[u8], new_init: &[u8]) -> Option<Vec<u8>> {
         if (name == b"init" || name == b"./init") && !replaced {
             let mut hdr = data[off..off+110].to_vec();
             hdr[54..62].copy_from_slice(format!("{:08X}", new_init.len()).as_bytes());
-            // modo regular 0755 conservando el resto de campos
+            // modo regular 0755, uid/gid 0, nlink 1: si el init stock
+            // era hardlink (nlink>1), el kernel podria enlazarlo con
+            // otra entrada y no ejecutar estos bytes.
             hdr[14..22].copy_from_slice(b"000081ED");
+            hdr[22..30].copy_from_slice(b"00000000");
+            hdr[30..38].copy_from_slice(b"00000000");
+            hdr[38..46].copy_from_slice(b"00000001");
+            // 070702 (crc): checksum = suma simple de bytes de datos.
+            // v0.8 dejaba el checksum del init stock.
+            if &hdr[0..6] == b"070702" {
+                let sum: u32 = new_init.iter().map(|&x| x as u32).sum();
+                hdr[102..110].copy_from_slice(format!("{sum:08X}").as_bytes());
+            } else {
+                hdr[102..110].copy_from_slice(b"00000000");
+            }
             out.extend_from_slice(&hdr);
             out.extend_from_slice(&data[name_start..name_end]);
             while out.len() % 4 != 0 { out.push(0); }
@@ -162,8 +187,15 @@ fn main() {
     let (koff, roff, soff, end) = offsets(&hd);
     if end > boot.len() { eprintln!("ERROR: boot truncado end={end} len={}", boot.len()); exit(2); }
     match a[1].as_str() {
-        "info" => println!("page={} kernel={} ramdisk={} second={} total={} trailer={}",
-            hd.page, hd.ksize, hd.rsize, hd.ssize, boot.len(), boot.len() - end),
+        "info" => {
+            let cmdline = String::from_utf8_lossy(&boot[64..576]).trim_end_matches('\0').to_string();
+            let trailer = &boot[end..];
+            let tprint: String = trailer.iter().take(32)
+                .map(|&x| if (32..127).contains(&x) { x as char } else { '.' }).collect();
+            println!("page={} kernel={}@{:#010x} ramdisk={}@{:#010x} second={}@{:#010x} tags={:#010x} total={} trailer={} trailer_ascii={:?} cmdline={:?}",
+                hd.page, hd.ksize, hd.kaddr, hd.rsize, hd.raddr, hd.ssize, hd.saddr, hd.tags,
+                boot.len(), boot.len() - end, tprint, cmdline);
+        }
         "extract" => {
             if a.len() < 4 { exit(2); }
             fs::write(&a[3], &boot[roff..roff + hd.rsize]).unwrap();
@@ -172,9 +204,23 @@ fn main() {
         "pack" => {
             if a.len() < 5 { exit(2); }
             let ram = fs::read(&a[3]).unwrap();
-            let mut out = vec![0u8; hd.page];
-            out[..hd.page.min(boot.len())].copy_from_slice(&boot[..hd.page.min(boot.len())]);
+            // Cabecera golden exacta: pagina 2048 y direcciones de
+            // BoardConfig, no las heredadas sin verificar.
+            let page = GOLDEN_PAGE;
+            let mut out = vec![0u8; page];
+            out[..page.min(boot.len())].copy_from_slice(&boot[..page.min(boot.len())]);
+            put32(&mut out, 12, GOLDEN_KADDR);
             put32(&mut out, 16, ram.len() as u32);
+            put32(&mut out, 20, GOLDEN_RADDR);
+            put32(&mut out, 28, GOLDEN_SADDR);
+            put32(&mut out, 32, GOLDEN_TAGS);
+            put32(&mut out, 36, page as u32);
+            if out[64] == 0 {
+                let cl = b"console=ttyS1,115200n8";
+                out[64..64+cl.len()].copy_from_slice(cl);
+            }
+            eprintln!("pack golden page={page} kernel@{GOLDEN_KADDR:#x} ramdisk@{GOLDEN_RADDR:#x} second@{GOLDEN_SADDR:#x} tags@{GOLDEN_TAGS:#x} (original page={} kernel@{:#x} ramdisk@{:#x} second@{:#x} tags@{:#x})",
+                hd.page, hd.kaddr, hd.raddr, hd.saddr, hd.tags);
             let kernel = &boot[koff..koff + hd.ksize];
             let second = &boot[soff..soff + hd.ssize];
             // id = sha1(kernel||ksize||ramdisk||rsize||second||ssize)
@@ -187,7 +233,7 @@ fn main() {
             out[596..608].copy_from_slice(&[0u8; 12]);
             let mut push = |out: &mut Vec<u8>, data: &[u8]| {
                 out.extend_from_slice(data);
-                let pad = align(data.len(), hd.page) - data.len();
+                let pad = align(data.len(), page) - data.len();
                 out.extend(std::iter::repeat(0u8).take(pad));
             };
             push(&mut out, kernel);
