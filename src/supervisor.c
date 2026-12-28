@@ -1,4 +1,4 @@
-/* Asteroid supervisor v2.1 nostdlib — Galaxy S3 mini GT-I8190.
+/* Asteroid supervisor v2.2 nostdlib — Galaxy S3 mini GT-I8190.
    v1.1 VIVIO: LED lento constante, sin loop, pantalla negra.
    Eso es el bucle post-exec-fallo de v1.1 (1 Hz): PID1 nostdlib
    ejecuta, pero exec /init.orig volvio con error y el fb no pinto
@@ -55,7 +55,17 @@ static void led_errno(long e){
 }
 static void node(const char*p,long major,long minor){
   long dev=(minor&0xff)|(major<<8)|((minor&~0xffL)<<12);
-  sys3(14,(long)p,020666,dev);
+  sys3(14,(long)p,020666,dev); /* S_IFCHR: fb, kmsg, console */
+}
+/* v2.2 CAUSA CACHE: v2.0/v2.1 creaban mmcblk0p23 con node()
+   (020666 = caracter). mount de un nodo caracter 179:23 falla
+   (ENOTBLK/ENODEV) aunque p23 sea cache ext4 correcta, y la SD
+   igual: por eso no habia log SD. Bloque = 060666 S_IFBLK.
+   unlink antes: si el ramdisk trae un nodo de otro tipo, fuera. */
+static void node_blk(const char*p,long major,long minor){
+  long dev=(minor&0xff)|(major<<8)|((minor&~0xffL)<<12);
+  sys3(10,(long)p,0,0); /* unlink */
+  sys3(14,(long)p,060666,dev);
 }
 /* fb_var_screeninfo: xres0 yres4 xresv8 yresv12 xoff16 yoff20 bpp24
    grayscale28 ... activate at 88 (tras 4 bitfields de 12 + nonstd) */
@@ -86,6 +96,18 @@ static const unsigned char font[][5]={
  {0x7F,0x09,0x19,0x29,0x46}, /* R */
  {0x46,0x49,0x49,0x49,0x31}, /* S */
  {0x01,0x01,0x7F,0x01,0x01}, /* T */
+ {0x63,0x14,0x08,0x14,0x63}, /* X */
+ {0x7F,0x49,0x49,0x49,0x36}, /* B */
+ {0x7F,0x09,0x09,0x09,0x01}, /* F */
+ {0x3E,0x41,0x49,0x49,0x7A}, /* G */
+ {0x7F,0x08,0x08,0x08,0x7F}, /* H */
+ {0x7F,0x40,0x40,0x40,0x40}, /* L */
+ {0x7F,0x02,0x0C,0x10,0x7F}, /* N */
+ {0x3F,0x40,0x40,0x40,0x3F}, /* U */
+ {0x1F,0x20,0x40,0x20,0x1F}, /* V */
+ {0x3F,0x40,0x38,0x40,0x3F}, /* W */
+ {0x07,0x08,0x70,0x08,0x07}, /* Y */
+ {0x61,0x51,0x49,0x45,0x43}, /* Z */
  {0x3E,0x51,0x49,0x45,0x3E}, /* 0 */
  {0x00,0x42,0x7F,0x40,0x00}, /* 1 */
  {0x42,0x61,0x51,0x49,0x46}, /* 2 */
@@ -98,9 +120,9 @@ static const unsigned char font[][5]={
  {0x06,0x49,0x49,0x29,0x1E}, /* 9 */
  {0,0,0,0,0}};               /* espacio */
 static int glyph(char ch){
-  const char*abc="ACDEIMOPRST";
+  const char*abc="ACDEIMOPRSTXBFGHLNUVWYZ";
   for(int i=0;abc[i];i++)if(ch==abc[i])return i;
-  if(ch>='0'&&ch<='9')return 11+ch-'0'; return 21;
+  if(ch>='0'&&ch<='9')return 23+ch-'0'; return 33;
 }
 static void text(int x0,int y0,int sc,const char*s,u32 c){
   for(int i=0;s[i];i++){
@@ -141,11 +163,22 @@ static int fb_init(void){
   return 1;
 }
 static const char*stage_line="S3 MINI";
+/* Texto diagnostico que CABE en el panel (480x800 golden):
+   escala auto para que len*6*sc <= ancho-24, centrado.
+   v2.1 escala 10 fija: 60px/letra, "CACHE ERROR 20" se cortaba
+   por la derecha y el errno no se leia en la foto. */
+static void text_fit(int y0,const char*s,u32 c){
+  int n=slen(s); if(n<1)n=1;
+  int sc=1; while(sc<8&&(n*6*(sc+1))<=(int)var[0]-24)sc++;
+  int w=n*6*sc-sc; int x=((int)var[0]-w)>>1; if(x<0)x=0;
+  text(x,y0,sc,s,c);
+}
 static void paint_stage(const char*label,u32 bg){
   if(!fbmem)return;
   fill(bg);
-  text(30,60,10,label,0xFFFFFF);
-  text(30,160,10,stage_line,0xFFFFFF);
+  text_fit((int)var[1]>>3,label,0xFFFFFF);
+  text_fit(((int)var[1]>>3)+110,stage_line,0xFFFFFF);
+  text_fit((int)var[1]-90,"480X800",0xAAAAAA);
   var[5]=0; sys3(54,fbfd,0x4606,(long)var); /* FBIOPAN_DISPLAY */
 }
 
@@ -175,24 +208,62 @@ static void slog_num(const char*pre,long n){
   while(t>0)buf[i++]=tmp[--t];
   buf[i++]='\n'; buf[i]=0; slog(buf);
 }
+static long try_mount(const char*dev,const char*dir,const char*fs){
+  long e=sys5(21,(long)dev,(long)dir,(long)fs,0,0);
+  slog_num("mount errno=",e<0?-e:0);
+  return e;
+}
+static int exists(const char*path){
+  long fd=sys3(5,(long)path,0,0);
+  if(fd>=0){ sys3(6,fd,0,0); return 1; }
+  return 0;
+}
+static void fatal_cache(long e){
+  char buf[32]={'C','A','C','H','E',' ','E','R','R','O','R',' ',0};
+  long n=e<0?-e:e; int i=12;
+  if(n>=10)buf[i++]='0'+(n/10)%10;
+  buf[i++]='0'+n%10; buf[i]=0;
+  stage_line=buf;
+  for(;;){ paint_stage("ASTEROID",0x960A0A);
+    led(1); msleep(500); led(0); msleep(2500); }
+}
 static int mount_cache(void){
   sys3(39,(long)"/cache",0755,0);
   sys3(39,(long)"/dev/block",0755,0);
-  node("/dev/block/mmcblk0p23",179,23);
-  node("/dev/block/mmcblk0p22",179,22);
-  node("/dev/block/mmcblk0p25",179,25);
-  long e=sys5(21,(long)"/dev/block/mmcblk0p23",(long)"/cache",(long)"ext4",0,0);
-  if(e<0&&e!=-16){ /* -16 EBUSY = ya montada */
-    char buf[32]={'C','A','C','H','E',' ','E','R','R','O','R',' ',0};
-    long n=-e; int i=12;
-    if(n>=10)buf[i++]='0'+(n/10)%10;
-    buf[i++]='0'+n%10; buf[i]=0;
-    stage_line=buf; paint_stage("ASTEROID",0x960A0A);
-    led_errno(e);
-  }
   sys3(39,(long)"/external_sd",0755,0);
-  node("/dev/block/mmcblk1p1",179,65); node("/dev/block/mmcblk1",179,64);
-  sys5(21,(long)"/dev/block/mmcblk1p1",(long)"/external_sd",(long)"vfat",0,0);
+  /* SD primero (nodo BLOQUE): log persistente aunque cache falle */
+  node_blk("/dev/block/mmcblk1p1",179,65);
+  node_blk("/dev/block/mmcblk1",179,64);
+  long esd=try_mount("/dev/block/mmcblk1p1","/external_sd","vfat");
+  if(esd<0&&esd!=-16)
+    try_mount("/dev/block/mmcblk1","/external_sd","vfat");
+  slog("<6>asteroid-supervisor v2.2 SD intentada, montando cache p23\n");
+  /* Espera acotada a que eMMC enumere p23 en sysfs (5 s) */
+  for(int i=0;i<25&&!exists("/sys/class/block/mmcblk0p23");i++)msleep(200);
+  node_blk("/dev/block/mmcblk0p23",179,23);
+  node_blk("/dev/block/mmcblk0p22",179,22);
+  node_blk("/dev/block/mmcblk0p25",179,25);
+  /* Cache golden p23 ext4 826MB (confirmado TWRP/XDA). Reintentos
+     con espera: eMMC lento al arrancar no debe matar el boot. */
+  long e=-19;
+  const char*fss[3]={"ext4","ext3","ext2"};
+  for(int intento=0;intento<5;intento++){
+    for(int f=0;f<3;f++){
+      e=try_mount("/dev/block/mmcblk0p23","/cache",fss[f]);
+      if(e>=0||e==-16)goto montada; /* -16 EBUSY = ya montada */
+    }
+    msleep(1000);
+  }
+  slog_num("cache p23 mount fallo errno=",e<0?-e:e);
+  fatal_cache(e);
+montada:
+  slog("<6>asteroid-supervisor v2.2 cache p23 montada\n");
+  if(!exists("/cache/android2rust/asteroid")){
+    slog("cache montada pero falta /cache/android2rust/asteroid\n");
+    stage_line="SIN SISTEMA";
+    for(;;){ paint_stage("ASTEROID",0x960A0A);
+      led(1); msleep(500); led(0); msleep(2500); }
+  }
   return 1;
 }
 void _start(void){
@@ -207,7 +278,7 @@ void _start(void){
   int fbok=fb_init();
   if(fbok){ stage_line="S3 MINI"; paint_stage("ASTEROID",0x0A3C7A); }
   mount_cache();
-  slog("<6>asteroid-supervisor v2.1 cache montada\n"); slog_num("fb xres=",var[0]); slog_num("fb yres=",var[1]); slog_num("fb bpp=",var[6]); slog_num("fb stride=",fb_stride); slog_num("fb smem=",fb_len);
+  slog("<6>asteroid-supervisor v2.2 cache montada, sistema presente\n"); slog_num("fb xres=",var[0]); slog_num("fb yres=",var[1]); slog_num("fb bpp=",var[6]); slog_num("fb stride=",fb_stride); slog_num("fb smem=",fb_len);
   int intento=0;
   for(;;){
     intento++;
@@ -243,7 +314,7 @@ void _start(void){
       buf[i++]='0'+n%10; buf[i]=0;
       stage_line=buf; paint_stage("ASTEROID",0x960A0A);
     }
-    /* v2.1: nada de bucle rapido. LED cuenta el codigo UNA vez
+    /* v2.2: nada de bucle rapido. LED cuenta el codigo UNA vez
        lento; 2 intentos maximo con 10 s entre ellos; despues
        ERROR legible fijo repintado, latido lento. */
     { long n=code>40?40:code;
