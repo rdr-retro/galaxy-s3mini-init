@@ -1,4 +1,4 @@
-/* Asteroid supervisor v2.0 nostdlib — Galaxy S3 mini GT-I8190.
+/* Asteroid supervisor v2.1 nostdlib — Galaxy S3 mini GT-I8190.
    v1.1 VIVIO: LED lento constante, sin loop, pantalla negra.
    Eso es el bucle post-exec-fallo de v1.1 (1 Hz): PID1 nostdlib
    ejecuta, pero exec /init.orig volvio con error y el fb no pinto
@@ -60,11 +60,11 @@ static void node(const char*p,long major,long minor){
 /* fb_var_screeninfo: xres0 yres4 xresv8 yresv12 xoff16 yoff20 bpp24
    grayscale28 ... activate at 88 (tras 4 bitfields de 12 + nonstd) */
 static u32 var[40]; static u32 fix[20];
-static unsigned char *fbmem; static long fbfd=-1, fb_errno=0;
+static unsigned char *fbmem; static long fbfd=-1, fb_errno=0; static u32 fb_stride=0, fb_len=0;
 static void px(int x,int y,u32 c){
-  u32 w=var[0],h=var[1],bpp=var[6],stride=fix[12]; /* line_length */
+  u32 w=var[0],h=var[1],bpp=var[6],stride=fb_stride;
   if(x<0||y<0||(u32)x>=w||(u32)y>=h*2)return;
-  unsigned char*p=fbmem+y*stride+x*(bpp/8);
+  long off=(long)y*stride+x*(bpp/8); if(off+(bpp/8)>(long)fb_len)return; unsigned char*p=fbmem+off;
   if(bpp==16){ u32 v=((c>>19)&31)<<11|((c>>10)&63)<<5|((c>>3)&31);
     p[0]=v&255;p[1]=v>>8; }
   else if(bpp==24){ p[0]=c&255;p[1]=(c>>8)&255;p[2]=(c>>16)&255; }
@@ -126,8 +126,15 @@ static int fb_init(void){
   sys3(54,fbfd,0x4602,(long)fix);      /* FBIOGET_FSCREENINFO */
   var[21]=0;                           /* activate = FB_ACTIVATE_NOW */
   sys3(54,fbfd,0x4601,(long)var);      /* FBIOPUT_VSCREENINFO */
+  /* fix: id16 smem_start16 smem_len20 ... line_length44 = fix[11].
+     v2.0 usaba fix[12] (mmio_start) como stride: solo pintaba la
+     primera linea. Sanidad: stride entre ancho*bpp y 4x eso. */
+  fb_stride=fix[11];
+  u32 minstride=var[0]*(var[6]/8);
+  if(fb_stride<minstride||fb_stride>minstride*4)fb_stride=minstride;
   long len=fix[5]; /* smem_len */
-  if(len<=0)len=(long)fix[12]*var[1]*2;
+  if(len<=0)len=(long)fb_stride*var[1]*2;
+  fb_len=(u32)len;
   long m=sys6(192,0,len,3,1,fbfd,0);   /* mmap2 RW, MAP_SHARED */
   if(m<0&&m>-4096){ fb_errno=m; return 0; }
   fbmem=(unsigned char*)m;
@@ -148,8 +155,25 @@ static void paint_stage(const char*label,u32 bg){
    (Asteroid completo armv7), espera, y si muere pinta ERROR con
    el codigo, LED contando, y relanza. Nunca sale: PID1. */
 static void slog(const char*s){
-  wr("/cache/android2rust/supervisor.log",s);
+  /* v2.0: wr() abria sin O_CREAT/O_APPEND: el log no se creaba.
+     Ahora append+create+fsync en cache y SD externa si monta. */
+  const char*paths[2]={"/cache/android2rust/supervisor.log",
+    "/external_sd/asteroid-supervisor.log"};
+  for(int i=0;i<2;i++){
+    long fd=sys3(5,(long)paths[i],1|0100|02000,0644);
+    if(fd>=0){ sys3(4,fd,(long)s,slen(s)); sys3(118,fd,0,0); sys3(6,fd,0,0); }
+  }
   klog(s);
+}
+static void slog_num(const char*pre,long n){
+  char buf[96]; int i=0;
+  while(pre[i]&&i<70){buf[i]=pre[i];i++;}
+  if(n<0){buf[i++]='-';n=-n;}
+  char tmp[20]; int t=0;
+  if(n==0)tmp[t++]='0';
+  while(n>0){tmp[t++]='0'+n%10;n/=10;}
+  while(t>0)buf[i++]=tmp[--t];
+  buf[i++]='\n'; buf[i]=0; slog(buf);
 }
 static int mount_cache(void){
   sys3(39,(long)"/cache",0755,0);
@@ -166,6 +190,9 @@ static int mount_cache(void){
     stage_line=buf; paint_stage("ASTEROID",0x960A0A);
     led_errno(e);
   }
+  sys3(39,(long)"/external_sd",0755,0);
+  node("/dev/block/mmcblk1p1",179,65); node("/dev/block/mmcblk1",179,64);
+  sys5(21,(long)"/dev/block/mmcblk1p1",(long)"/external_sd",(long)"vfat",0,0);
   return 1;
 }
 void _start(void){
@@ -180,7 +207,7 @@ void _start(void){
   int fbok=fb_init();
   if(fbok){ stage_line="S3 MINI"; paint_stage("ASTEROID",0x0A3C7A); }
   mount_cache();
-  slog("<6>asteroid-supervisor v2.0 cache montada, lanzando Asteroid armv7\n");
+  slog("<6>asteroid-supervisor v2.1 cache montada\n"); slog_num("fb xres=",var[0]); slog_num("fb yres=",var[1]); slog_num("fb bpp=",var[6]); slog_num("fb stride=",fb_stride); slog_num("fb smem=",fb_len);
   int intento=0;
   for(;;){
     intento++;
@@ -188,8 +215,9 @@ void _start(void){
     long pid=sys3(2,0,0,0); /* fork */
     if(pid==0){
       /* Hijo: Asteroid completo. Consola y entorno minimos. */
-      long cfd=sys3(5,(long)"/dev/console",2,0);
-      if(cfd>=0){ sys3(63,cfd,0,0); sys3(63,cfd,1,0); sys3(63,cfd,2,0); }
+      long cfd=sys3(5,(long)"/cache/android2rust/asteroid-stdout.log",1|0100|02000,0644);
+      if(cfd<0)cfd=sys3(5,(long)"/dev/console",2,0);
+      if(cfd>=0){ sys3(63,cfd,1,0); sys3(63,cfd,2,0); }
       const char*argv[2]={"/cache/android2rust/asteroid",0};
       const char*envp[4]={"PATH=/cache/android2rust:/sbin:/system/bin",
         "HOME=/cache/android2rust/data","TMPDIR=/cache/android2rust/data/tmp",0};
@@ -199,13 +227,14 @@ void _start(void){
       for(;;)msleep(1000);
     }
     if(pid<0){ led_errno(pid); }
-    slog("<6>asteroid-supervisor v2.0 Asteroid lanzado como hijo\n");
+    slog_num("asteroid hijo intento=",intento);
     int status=0; long w;
     /* wait4(pid,&status,0,0) = 114; recoger tambien zombies */
     while((w=sys5(114,pid,(long)&status,0,0,0))<0 && w==-4){}
     long code=(status>>8)&0xff;
     if((status&0x7f)!=0)code=128+(status&0x7f); /* senal */
-    slog("<6>asteroid-supervisor v2.0 Asteroid salio, relanzando\n");
+    slog_num("asteroid salio codigo=",code); slog_num("asteroid status=",status);
+    fbok=fb_init(); /* hijo pudo cambiar var/pan: recuperar modo */
     if(fbok){
       char buf[24]={'E','R','R','O','R',' ',0};
       int i=6; long n=code;
@@ -214,18 +243,23 @@ void _start(void){
       buf[i++]='0'+n%10; buf[i]=0;
       stage_line=buf; paint_stage("ASTEROID",0x960A0A);
     }
-    /* LED cuenta el codigo 2 veces, pausa, relanza */
-    for(int r=0;r<2;r++){
-      long n=code>40?40:code;
-      for(long i=0;i<n;i++){ led(1); msleep(150); led(0); msleep(150); }
-      msleep(1500);
+    /* v2.1: nada de bucle rapido. LED cuenta el codigo UNA vez
+       lento; 2 intentos maximo con 10 s entre ellos; despues
+       ERROR legible fijo repintado, latido lento. */
+    { long n=code>40?40:code;
+      for(long i=0;i<n;i++){ led(1); msleep(300); led(0); msleep(300); } }
+    if(intento>=2){
+      slog("2 muertes: quedo en ERROR fijo, log en cache/SD\n");
+      for(;;){
+        fbok=fb_init();
+        if(fbok){ char buf[24]={'E','R','R','O','R',' ',0}; int i=6; long n=code;
+          if(n>=100)buf[i++]='0'+(n/100)%10;
+          if(n>=10)buf[i++]='0'+(n/10)%10;
+          buf[i++]='0'+n%10; buf[i]=0;
+          stage_line=buf; paint_stage("ASTEROID",0x960A0A); }
+        led(1); msleep(500); led(0); msleep(2500);
+      }
     }
-    if(intento>=5){
-      /* Tras 5 muertes seguidas, quedarse en pantalla de error
-         con latido lento: no bucle de reinicio, log legible. */
-      slog("<6>asteroid-supervisor v2.0 5 muertes, quedo en error\n");
-      for(;;){ led(1); msleep(500); led(0); msleep(1500); }
-    }
-    msleep(2000);
+    msleep(10000);
   }
 }
