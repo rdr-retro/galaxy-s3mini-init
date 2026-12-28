@@ -66,3 +66,11 @@ desplazaba flags/data), watchdog en hilo propio cada 500 ms,
 sin devtmpfs sobre /dev, SELinux a permisivo, montajes con
 timeout, etapa dibujada en pantalla. Zip
 `asteroid-s3mini-twrp-v0.6.zip`, instalador simulado 7/7.
+
+v0.7 diagnóstico: ETAPA 0 y etapas a kmsg, storage montado
+pronto para log persistente desde la etapa 2 (en v0.6 el log
+vivía en ramdisk y se perdía), errno real de mounts, watchdog
+con magic close si el hilo no arranca, instalador verifica
+ELF32 ARM y deja asteroid-install.log en SD. Zip
+`asteroid-s3mini-twrp-v0.7.zip`, instalador simulado entero.
+Busca el dato del bootloop, no promete arreglo. Pasos en docs/.

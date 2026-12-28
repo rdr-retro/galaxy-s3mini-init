@@ -129,6 +129,16 @@ fn main() {
     let a: Vec<String> = std::env::args().collect();
     if a.len() < 3 { eprintln!("uso: bootpatch extract|pack|info|cpio-replace|ramdisk-format ..."); exit(2); }
 
+    if a[1] == "verify-elf-arm" {
+        // init/bootpatch deben ser ELF32 ARM estatico: un binario
+        // de otra arquitectura en el ramdisk = bootloop sin log.
+        let b = fs::read(&a[2]).unwrap_or_else(|e| { eprintln!("ERROR elf: {e}"); exit(2); });
+        let ok = b.len() > 52 && &b[0..4] == b"\x7fELF" && b[4] == 1 && b[5] == 1
+            && u16::from_le_bytes([b[18], b[19]]) == 40; // EM_ARM
+        if !ok { eprintln!("ERROR: no es ELF32 ARM"); exit(2); }
+        println!("elf32-arm ok {} bytes", b.len());
+        return;
+    }
     if a[1] == "ramdisk-format" {
         if a.len() < 3 { exit(2); }
         let rd = fs::read(&a[2]).unwrap_or_else(|e| { eprintln!("ERROR ramdisk: {e}"); exit(2); });

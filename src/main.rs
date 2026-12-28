@@ -27,7 +27,7 @@ pub const CODENAME: &str = "golden";
 pub const TWRP: &str = "2.6.3.0";
 pub const SCREEN_W: u32 = 480;
 pub const SCREEN_H: u32 = 800;
-pub const VERSION: &str = "v0.6 primer frame";
+pub const VERSION: &str = "v0.7 diagnostico";
 
 static STAGE: AtomicU32 = AtomicU32::new(0);
 static WATCHDOG_STARTED: AtomicBool = AtomicBool::new(false);
@@ -41,6 +41,8 @@ extern "C" {
     fn mknod(path: *const std::os::raw::c_char, mode: u32, dev: u64) -> i32;
     fn open(path: *const std::os::raw::c_char, flags: i32, ...) -> i32;
     fn dup2(oldfd: i32, newfd: i32) -> i32;
+    fn dup(oldfd: i32) -> i32;
+    fn write(fd: i32, buf: *const std::os::raw::c_void, count: usize) -> isize;
     fn close(fd: i32) -> i32;
     fn signal(signum: i32, handler: usize) -> usize;
     fn ioctl(fd: i32, request: u32, ...) -> i32;
@@ -55,6 +57,11 @@ fn errno() -> i32 { unsafe { *__errno_location() } }
 fn read(p: &str) -> String { fs::read_to_string(p).unwrap_or_default().trim().to_string() }
 
 fn stage(msg: &str) {
+    // kmsg: visible en consola serie/last_kmsg aunque no haya
+    // storage montado todavia.
+    if let Ok(mut f) = OpenOptions::new().write(true).open("/dev/kmsg") {
+        let _ = writeln!(f, "<6>asteroid-init: {msg}");
+    }
     // Log por etapas sin sync(): un sync colgado en SD/cache no
     // puede parar el arranque (ni dejar el watchdog sin comer,
     // aunque ahora lo alimenta su propio hilo).
@@ -96,7 +103,8 @@ fn mount_bounded(src: &str, tgt: &str, fstype: &str, secs: u64) -> bool {
     let pid = unsafe { fork() };
     if pid == 0 {
         let rc = unsafe { mount(cs.as_ptr(), ct.as_ptr(), cf.as_ptr(), 0, std::ptr::null()) };
-        unsafe { _exit(if rc == 0 { 0 } else { 1 }) }
+        // errno codificado en el exit code (1..=200) para loguearlo.
+        unsafe { _exit(if rc == 0 { 0 } else { errno().clamp(1, 200) }) }
     }
     if pid < 0 {
         stage(&format!("fork mount {src} en {tgt} fallo errno {}, intento directo", errno()));
@@ -107,8 +115,10 @@ fn mount_bounded(src: &str, tgt: &str, fstype: &str, secs: u64) -> bool {
         let mut status: i32 = 0;
         let r = unsafe { waitpid(pid, &mut status, 1 /* WNOHANG */) };
         if r == pid {
-            let ok = status & 0x7f == 0 && (status >> 8) & 0xff == 0;
-            stage(&format!("mount {src} ({fstype}) en {tgt} {}", if ok { "ok" } else { "fallo" }));
+            let code = (status >> 8) & 0xff;
+            let ok = status & 0x7f == 0 && code == 0;
+            if ok { stage(&format!("mount {src} ({fstype}) en {tgt} ok")); }
+            else { stage(&format!("mount {src} ({fstype}) en {tgt} fallo errno {code}")); }
             return ok;
         }
         if Instant::now() >= deadline {
@@ -197,6 +207,7 @@ fn start_watchdog() {
     let mut timeout: i32 = 30;
     let rc = unsafe { ioctl(f.as_raw_fd(), 0xc0045706, &mut timeout as *mut i32) };
     stage(&format!("watchdog settimeout rc={rc} timeout={timeout}"));
+    let spare_fd = unsafe { dup(f.as_raw_fd()) };
     let spawned = std::thread::Builder::new().name("watchdog".into()).spawn(move || {
         loop {
             // Cualquier byte salvo 'V' alimenta; y WDIOC_KEEPALIVE.
@@ -207,7 +218,12 @@ fn start_watchdog() {
     });
     match spawned {
         Ok(_) => stage("watchdog hilo alimentando cada 500ms"),
-        Err(e) => stage(&format!("watchdog hilo no arranca: {e}")),
+        Err(e) => {
+            // Sin hilo que alimente, un watchdog abierto mata el
+            // movil en bucle: magic close 'V' lo desactiva.
+            stage(&format!("watchdog hilo no arranca: {e}, magic close"));
+            if spare_fd >= 0 { unsafe { write(spare_fd, b"V".as_ptr() as *const std::os::raw::c_void, 1); close(spare_fd); } }
+        }
     }
 }
 
@@ -451,21 +467,26 @@ fn draw_now(fb: &mut Option<Fb>, cx: u32, cy: u32) {
 
 fn run() {
     reopen_fds();
+    // ETAPA 0 antes que nada: si el kernel ejecuta nuestro init,
+    // esto queda en kmsg aunque todo lo demas falle.
+    stage_num(0, "init ejecutado por el kernel");
     start_watchdog();
     stage_num(1, "init vivo, watchdog en hilo");
     do_mount("proc", "/proc", "proc");
     do_mount("sysfs", "/sys", "sysfs");
-    selinux_permissive();
-    wakelock_and_screen();
     create_nodes();
     reopen_fds();
-    stage_num(2, "proc/sys/selinux/nodos (sin devtmpfs)");
+    // Storage PRONTO: sin esto el log de etapas vive en ramdisk
+    // y se pierde al reiniciar (por eso v0.6 no dejo log).
+    mount_storage();
+    stage_num(2, "proc/sys/nodos/storage temprano (sin devtmpfs)");
+    selinux_permissive();
+    wakelock_and_screen();
     let (mut cx, mut cy) = (SCREEN_W/2, SCREEN_H/2);
     let mut fb = Fb::open();
     if fb.is_none() { stage("fb0 no abre todavia"); }
     draw_now(&mut fb, cx, cy);
-    mount_storage();
-    stage_num(3, "storage intentado con timeout");
+    stage_num(3, "primer frame intentado");
     draw_now(&mut fb, cx, cy);
     let inv = log_inventory();
     for dir in ["/external_sd", "/cache"] {
@@ -509,7 +530,9 @@ fn main() {
     // PID 1 inmortal: si run() entra en panico o vuelve, se
     // reintenta; el hilo del watchdog sigue alimentando. Salir
     // seria kernel panic = bucle de reinicio.
-    std::panic::set_hook(Box::new(|_| {}));
+    std::panic::set_hook(Box::new(|info| {
+        stage(&format!("PANICO: {info}"));
+    }));
     reopen_fds();
     start_watchdog();
     loop {
