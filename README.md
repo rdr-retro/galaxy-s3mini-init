@@ -2,8 +2,7 @@
 
 Init en Rust (PID 1) para arrancar Asteroid-Rust sobre el kernel
 stock de Samsung, sin Android debajo. Mismo patrón que
-`galaxy-m11-init`, adaptado a este modelo. **Sin probar en
-hardware todavía.**
+`galaxy-m11-init`, adaptado a este modelo. **El escritorio v2.6 se observó en hardware. La v2.7 queda por probar.**
 
 ## Dispositivo
 
@@ -38,7 +37,7 @@ RUSTFLAGS="-C linker=rust-lld" cargo build --release --target armv7-unknown-linu
 
 1. Backup completo en TWRP 2.6.3.0 y copia del boot original en SD.
 2. TWRP → Install → zip Asteroid de este modelo. Sin wipe cache:
-   el sistema vive en `/cache/asteroid`.
+   el sistema vive en `/cache/android2rust`.
 3. Reiniciar. Volver: restaurar boot desde TWRP u Odin con ROM oficial.
 
 ## Estado
@@ -106,3 +105,13 @@ tamano de particion) y el init es un wrapper: LED lento y pantalla
 color 12 s, desmonta y exec al init original renombrado init.orig.
 Discrimina reempaquetado/ejecucion de PID 1 frente a la logica
 posterior de v0.9. Zip `asteroid-s3mini-twrp-v1.0.zip`.
+
+## v2.7 — arranque directo
+
+El supervisor muestra negro mientras monta `/cache` y lanza ASTEROID.
+Al iniciar el sistema aparece directamente la bootanimation Wake up, sin
+pantalla azul con «CARGANDO». El ejecutable ARMv7 incluye fotogramas
+prefiltrados a 432×432 píxeles para el panel 480×800 con un objetivo de
+24 fps. Las pantallas rojas de error siguen disponibles para diagnóstico.
+El ZIP completo incluye el supervisor, el parcheador de boot, ASTEROID
+armv7 y ocho apps. Esta versión requiere prueba visual en el teléfono.

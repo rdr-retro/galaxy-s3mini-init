@@ -13,6 +13,6 @@ stock_android = "4.1.2 de fábrica"
 stock_kernel = "3.0 (stock Samsung)"
 arch = "armv7 (32 bits)"
 rust_target = "armv7-unknown-linux-musleabihf"
-system_dir = "/cache/asteroid"
+system_dir = "/cache/android2rust"
 # Sin vbmeta, sin super, sin A/B: boot clásico, ramdisk stock
 # sustituyendo solo /init, como en el M11 pero sin AVB.

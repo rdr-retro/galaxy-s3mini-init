@@ -1,4 +1,4 @@
-/* Asteroid supervisor v2.3 nostdlib — Galaxy S3 mini GT-I8190.
+/* Asteroid supervisor v2.7 nostdlib — Galaxy S3 mini GT-I8190.
    v1.1 VIVIO: LED lento constante, sin loop, pantalla negra.
    Eso es el bucle post-exec-fallo de v1.1 (1 Hz): PID1 nostdlib
    ejecuta, pero exec /init.orig volvio con error y el fb no pinto
@@ -245,7 +245,7 @@ static int mount_cache(void){
   long esd=try_mount("/dev/block/mmcblk1p1","/external_sd","vfat");
   if(esd<0&&esd!=-16)
     try_mount("/dev/block/mmcblk1","/external_sd","vfat");
-  slog("<6>asteroid-supervisor v2.3 SD intentada, montando cache p23\n");
+  slog("<6>asteroid-supervisor v2.7 SD intentada, montando cache p23\n");
   /* Espera acotada a que eMMC enumere p23 en sysfs (5 s) */
   for(int i=0;i<25&&!exists("/sys/class/block/mmcblk0p23");i++)msleep(200);
   node_blk("/dev/block/mmcblk0p23",179,23);
@@ -265,7 +265,7 @@ static int mount_cache(void){
   slog_num("cache p23 mount fallo errno=",e<0?-e:e);
   fatal_cache(e);
 montada:
-  slog("<6>asteroid-supervisor v2.3 cache p23 montada\n");
+  slog("<6>asteroid-supervisor v2.7 cache p23 montada\n");
   if(!exists("/cache/android2rust/asteroid")){
     slog("cache montada pero falta /cache/android2rust/asteroid\n");
     stage_line="SIN SISTEMA";
@@ -310,13 +310,13 @@ void _start(void){
   sys5(21,(long)"selinuxfs",(long)"/sys/fs/selinux",(long)"selinuxfs",0,0);
   wr("/sys/fs/selinux/enforce","0");
   int fbok=fb_init();
-  if(fbok){ stage_line="S3 MINI"; paint_stage("ASTEROID",0x0A3C7A); }
+  /* El sistema dibuja la bootanimation. Hasta que arranca, fondo negro. */
+  if(fbok){ fill(0); var[5]=0; sys3(54,fbfd,0x4606,(long)var); }
   mount_cache();
-  slog("<6>asteroid-supervisor v2.3 cache montada, sistema presente\n"); slog_num("fb xres=",var[0]); slog_num("fb yres=",var[1]); slog_num("fb bpp=",var[6]); slog_num("fb stride=",fb_stride); slog_num("fb smem=",fb_len);
+  slog("<6>asteroid-supervisor v2.7 cache montada, sistema presente\n"); slog_num("fb xres=",var[0]); slog_num("fb yres=",var[1]); slog_num("fb bpp=",var[6]); slog_num("fb stride=",fb_stride); slog_num("fb smem=",fb_len);
   int intento=0;
   for(;;){
     intento++;
-    if(fbok){ stage_line="CARGANDO"; paint_stage("ASTEROID",0x0A3C7A); }
     dev_nodes(); /* /dev completo otra vez antes de cada intento */
     sys3(39,(long)"/cache/android2rust/data",0755,0);
     sys3(39,(long)"/cache/android2rust/data/tmp",0755,0);
