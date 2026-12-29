@@ -87,7 +87,8 @@ APPS_NEW="$CACHE/android2rust/apps.v2.8-new"
 rm -rf "$APPS_NEW"
 NEED=$(cat /tmp/asteroid/asteroid/app-bytes.txt 2>/dev/null)
 case "$NEED" in ''|*[!0-9]*) fail "tamano de apps invalido" ;; esac
-FREE_KB=$(df -k "$CACHE" | tail -n 1 | awk '{print $4}')
+# TWRP 2.6 parte en dos lineas los nombres largos: se juntan antes de contar.
+FREE_KB=$(df -k "$CACHE" | tail -n +2 | tr '\n' ' ' | awk '{print $4}')
 case "$FREE_KB" in ''|*[!0-9]*) fail "no puedo medir espacio libre en cache" ;; esac
 NEED_KB=$(( (NEED + 1023) / 1024 + 32768 ))
 [ "$FREE_KB" -ge "$NEED_KB" ] || fail "cache insuficiente: hacen falta $NEED_KB KB, hay $FREE_KB KB; usa SD externa para el ZIP"
@@ -122,6 +123,8 @@ if [ -d "$CACHE/android2rust/apps" ]; then
   mv "$CACHE/android2rust/apps" "$CACHE/android2rust/apps.previous" || fail "guardar apps previas"
 fi
 mv "$APPS_NEW" "$CACHE/android2rust/apps" || { mv "$CACHE/android2rust/apps.previous" "$CACHE/android2rust/apps" 2>/dev/null; fail "activar apps"; }
+# Una actualizacion descargada antes no debe tomar el mando sobre esta.
+rm -rf "$CACHE/android2rust/ota"
 mv "$CACHE/android2rust/asteroid.new" "$CACHE/android2rust/asteroid" || fail "activar sistema en cache"
 rm -rf "$CACHE/android2rust/apps.previous"
 sync

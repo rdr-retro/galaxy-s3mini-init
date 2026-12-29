@@ -132,3 +132,16 @@ probado en este hardware.
 
 El canal OTA es propio del S3 Mini. Consulta [docs/ota-s3mini.md](docs/ota-s3mini.md)
 para firmar versiones 29 y posteriores en las releases de este repositorio.
+
+## v29 — Wi-Fi
+
+Primera versión que enciende el Wi-Fi (BCM4334, controlador `dhd.ko` del
+ramdisk stock y firmware de `/system/etc/wifi`). Sin red no se puede
+descargar, así que se instala una vez por TWRP con el ZIP de
+`tools/make-update-zip.sh`: cambia el sistema y sus apps en `/cache` y no
+toca `boot`. Desde ella, las siguientes llegan por el canal OTA.
+
+El instalador completo v2.8 fallaba con «no puedo medir espacio libre en
+cache»: el `df` de TWRP 2.6 parte en dos líneas los nombres largos. Los dos
+instaladores retiran además las OTA anteriores. El Wi-Fi y la OTA siguen
+pendientes de prueba en el teléfono; el registro queda en la SD.
