@@ -77,6 +77,8 @@ sync
 for F in "$N/apps"/*.apk; do mv -f "$F" "$A/apps/$(basename "$F")" || fail "copiar $(basename "$F")"; done
 # Una actualizacion descargada antes no debe tomar el mando sobre esta.
 rm -rf "$A/ota"
+# Version nueva: el Wi-Fi vuelve a intentarse solo.
+rm -f "$A/wifi-probando"
 mv -f "$N/asteroid" "$A/asteroid" || fail "activar el sistema"
 rm -rf "$NEW"
 sync
