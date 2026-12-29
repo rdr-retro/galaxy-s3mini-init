@@ -17,7 +17,7 @@ case "$version:$min_boot" in *[!0-9:]*|:*|*:) echo 'versiones OTA inválidas' >&
 case "$key" in "$root"/*|"$source_dir"/*) echo 'la clave privada debe quedar fuera de los repositorios' >&2; exit 1 ;; esac
 case "$out" in "$root"/*|"$source_dir"/*) echo 'los assets de la release deben quedar fuera de los repositorios' >&2; exit 1 ;; esac
 [ ! -e "$out" ] || { echo 'la salida de la OTA debe ser una carpeta nueva' >&2; exit 1; }
-file -b "$init" | grep -q 'ELF 32-bit.*ARM.*statically linked' || { echo 'init no es ARM32 estático' >&2; exit 1; }
+file -b "$init" | grep 'ELF 32-bit.*ARM.*statically linked' >/dev/null || { echo 'init no es ARM32 estático' >&2; exit 1; }
 strings -n 12 "$init" | grep -F "ASTEROID_S3MINI_VERSION=$version" >/dev/null || { echo "el init no declara la versión S3 Mini $version" >&2; exit 1; }
 [ -s "$notes" ] || { echo 'faltan notas de la OTA' >&2; exit 1; }
 expected=8b6be305980ff8c305dd78323c4d87769136db84a462d35bb6d51505bc059cc2

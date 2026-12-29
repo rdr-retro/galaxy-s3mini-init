@@ -13,7 +13,7 @@ m11=${8:-}
 [ -z "$m11" ] || m11=$(realpath "$m11")
 case "$version" in v[0-9]*.[0-9]*) ;; *) echo 'versión inválida' >&2; exit 2;; esac
 for bin in "$supervisor" "$bootpatch" "$asteroid"; do
-    file -b "$bin" | grep -q 'ELF 32-bit.*ARM.*statically linked' || { echo "$bin no es ARM32 estático" >&2; exit 1; }
+    file -b "$bin" | grep 'ELF 32-bit.*ARM.*statically linked' >/dev/null || { echo "$bin no es ARM32 estático" >&2; exit 1; }
 done
 for app in launcher telefono navegador camera wifi actualizaciones bloqueo cubo; do
     [ -s "$apps/$app.apk" ] || { echo "falta $apps/$app.apk" >&2; exit 1; }
